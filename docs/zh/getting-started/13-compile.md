@@ -10,6 +10,10 @@ LLM Wiki 利用大模型，将分散在文档、会议记录和反馈中的信�
 
 OpenViking 通过 LLM Wiki Skill 定义整理方式，由 Compile Runtime 读取来源并生成页面。生成的 Wiki 可继续用于阅读和检索；关键结论仍需结合原始资料核对。下面用灯塔资料完成一次编译。
 
+资源 Markdown 可在 frontmatter 中声明检索标签，例如
+`tags: [topic, role=canonical, type=guide]`。Compile 以追加方式发布有效的显式
+`k=v` 标签，保留其他已有标签。普通主题标签仍是文档元数据；缺少或空的声明不会清除检索标签。
+
 ## 准备来源与技能
 
 本页需要已配置 Compile Runtime 的服务。本机默认使用已安装 `openviking[bot]` 并以 `--with-bot` 启动的 VikingBot，模型和连接配置见[快速开始](02-quickstart.md)。

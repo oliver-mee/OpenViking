@@ -10,6 +10,11 @@ For example, the Lighthouse project's goals, feedback process, and preparation t
 
 In OpenViking, the LLM Wiki Skill defines how to organize the material, and the Compile Runtime reads the sources and generates pages. The wiki remains available for reading and retrieval; check key conclusions against the original sources. The following walkthrough compiles the Lighthouse materials.
 
+Resource Markdown can declare retrieval tags in its frontmatter, for example
+`tags: [topic, role=canonical, type=guide]`. Compile publishes valid explicit `k=v`
+tags with append semantics, preserving unrelated existing tags. Plain topical labels
+remain document metadata. Missing or empty declarations do not clear retrieval tags.
+
 ## Prepare sources and a Skill
 
 Use a service with a configured Compile Runtime. The local default is VikingBot installed with `openviking[bot]` and enabled with `--with-bot`; see the [quickstart](02-quickstart.md) for model and connection setup.
