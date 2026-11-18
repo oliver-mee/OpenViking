@@ -14,6 +14,7 @@ from openviking.server.identity import RequestContext, Role
 from openviking.server.upload_token_store import upload_token_store
 from openviking_cli.session.user_id import UserIdentifier
 from tests.server.test_api_resources import _wait_task_terminal
+from tests.utils.fastmcp_contract import list_tools as list_fastmcp_tools
 
 
 @pytest.fixture(autouse=True)
@@ -46,8 +47,8 @@ async def _assert_imported_file(client, uri, content):
 
 @pytest.mark.asyncio
 async def test_mcp_add_resource_schema_exposes_parse_mode_only_through_args(mcp_context):
-    tools = {tool.name: tool for tool in await mcp_endpoint.mcp.list_tools()}
-    schema = tools["add_resource"].inputSchema
+    tools = {tool.name: tool for tool in await list_fastmcp_tools(mcp_endpoint.mcp)}
+    schema = tools["add_resource"].input_schema
 
     assert "parse_mode" not in schema["properties"]
     assert "args" in schema["properties"]

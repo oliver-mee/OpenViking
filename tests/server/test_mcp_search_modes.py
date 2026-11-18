@@ -14,6 +14,7 @@ from openviking.server.identity import RequestContext, Role
 from openviking_cli.exceptions import InvalidArgumentError
 from openviking_cli.retrieve.types import ContextType, FindResult, MatchedContext
 from openviking_cli.session.user_id import UserIdentifier
+from tests.utils.fastmcp_contract import call_tool as call_fastmcp_tool
 
 CTX = RequestContext(user=UserIdentifier.the_default_user("test_user"), role=Role.ROOT)
 
@@ -129,7 +130,8 @@ async def test_context_mode_applies_valid_context_only_arguments(monkeypatch):
     )
     monkeypatch.setattr(mcp_endpoint, "get_service", lambda: service)
 
-    result = await mcp_endpoint.mcp.call_tool(
+    result = await call_fastmcp_tool(
+        mcp_endpoint.mcp,
         "search",
         {
             "query": "preferences",

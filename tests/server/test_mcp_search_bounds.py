@@ -17,13 +17,15 @@ Check the tool's published input schema and the errors returned to an MCP client
 from datetime import timedelta
 
 import pytest
-from mcp.shared.memory import create_connected_server_and_client_session
+from fastmcp import Client
 from mcp.types import CallToolResult, TextContent
 from pydantic import ValidationError
 
 import openviking.server.mcp_endpoint as mcp_endpoint
 from openviking.retrieve.context_assembler import MAX_EXCLUDE_URIS
 from openviking.server.routers.search import FindRequest, SearchRequest
+from tests.utils.fastmcp_contract import call_tool as call_fastmcp_tool
+from tests.utils.fastmcp_contract import list_tools as list_fastmcp_tools
 
 # name -> (REST field bound as it appears in the JSON schema, out-of-range value)
 BOUNDED = {
@@ -34,9 +36,9 @@ BOUNDED = {
 
 
 async def _search_schema() -> dict:
-    tools = await mcp_endpoint.mcp.list_tools()
+    tools = await list_fastmcp_tools(mcp_endpoint.mcp)
     search = next(tool for tool in tools if tool.name == "search")
-    return search.inputSchema["properties"]
+    return search.input_schema["properties"]
 
 
 @pytest.mark.asyncio
@@ -62,12 +64,12 @@ async def test_exclude_uris_schema_carries_the_shared_cap():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name,value", sorted((n, v) for n, (_, v) in BOUNDED.items()))
 async def test_call_tool_rejects_an_out_of_range_value(name, value):
-    async with create_connected_server_and_client_session(
-        mcp_endpoint.mcp, read_timeout_seconds=timedelta(seconds=5)
-    ) as client:
-        result = await client.call_tool("search", {"query": "q", "mode": "context", name: value})
+    async with Client(mcp_endpoint.mcp, timeout=timedelta(seconds=5)) as client:
+        result = await client.call_tool(
+            "search", {"query": "q", "mode": "context", name: value}, raise_on_error=False
+        )
 
-    assert result.isError is True
+    assert result.is_error is True
     assert any(isinstance(block, TextContent) and name in block.text for block in result.content)
     with pytest.raises(ValidationError) as rest:
         SearchRequest(query="q", mode="context", **{name: value})
@@ -79,14 +81,14 @@ async def test_call_tool_rejects_an_out_of_range_value(name, value):
 @pytest.mark.asyncio
 async def test_call_tool_rejects_more_exclusions_than_it_can_apply():
     too_many = [f"viking://user/u/memories/m{i}.md" for i in range(MAX_EXCLUDE_URIS + 1)]
-    async with create_connected_server_and_client_session(
-        mcp_endpoint.mcp, read_timeout_seconds=timedelta(seconds=5)
-    ) as client:
+    async with Client(mcp_endpoint.mcp, timeout=timedelta(seconds=5)) as client:
         result = await client.call_tool(
-            "search", {"query": "q", "mode": "context", "exclude_uris": too_many}
+            "search",
+            {"query": "q", "mode": "context", "exclude_uris": too_many},
+            raise_on_error=False,
         )
 
-    assert result.isError is True
+    assert result.is_error is True
     assert any(
         isinstance(block, TextContent) and "exclude_uris" in block.text for block in result.content
     )
@@ -100,14 +102,14 @@ async def test_call_tool_rejects_more_exclusions_than_it_can_apply():
 async def test_rest_and_mcp_reject_invalid_event_time_decay_requests():
     with pytest.raises(ValidationError, match="events_time_decay_protection"):
         SearchRequest(query="q", events_time_decay_protection="-1d")
-    result = await mcp_endpoint.mcp.call_tool(
-        "search", {"query": "q", "events_time_decay_protection": "-1d"}
+    result = await call_fastmcp_tool(
+        mcp_endpoint.mcp, "search", {"query": "q", "events_time_decay_protection": "-1d"}
     )
     assert isinstance(result, CallToolResult)
-    assert result.isError is True
-    assert result.structuredContent is not None
-    assert result.structuredContent["error"]["code"] == "INVALID_ARGUMENT"
-    assert "events_time_decay_protection" in result.structuredContent["error"]["message"]
+    assert result.is_error is True
+    assert result.structured_content is not None
+    assert result.structured_content["error"]["code"] == "INVALID_ARGUMENT"
+    assert "events_time_decay_protection" in result.structured_content["error"]["message"]
     with pytest.raises(ValidationError, match="semantic query or image"):
         FindRequest(
             filter={"op": "must", "field": "level", "conds": [2]}, events_time_decay_protection="0"

@@ -23,6 +23,8 @@ from openviking.session import history
 from openviking.utils.token_estimation import estimate_text_tokens
 from openviking_cli.exceptions import ResourceExhaustedError
 from openviking_cli.session.user_id import UserIdentifier
+from tests.utils.fastmcp_contract import list_tools as list_fastmcp_tools
+from tests.utils.fastmcp_contract import call_tool as call_fastmcp_tool
 
 CTX = RequestContext(user=UserIdentifier.the_default_user("test_user"), role=Role.ROOT)
 SID = "hist-e2e"
@@ -606,9 +608,6 @@ async def test_one_read_per_tool_result_per_call(service, monkeypatch):
 
 
 async def test_json_looking_text_over_the_http_transport(service):
-    from mcp.server.fastmcp.server import StreamableHTTPASGIApp
-    from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
-
     queries = ('{"detail":"Not Found"}', "null")
     await _add(
         service,
@@ -617,15 +616,10 @@ async def test_json_looking_text_over_the_http_transport(service):
         TextPart(f"API said {queries[0]} then {queries[1]}"),
         at="2026-11-02T00:00:00Z",
     )
-    # A private session manager: the module's own one can be started only once per process.
-    manager = StreamableHTTPSessionManager(
-        app=mcp_endpoint.mcp._mcp_server,
-        stateless=True,
-        security_settings=mcp_endpoint.mcp.settings.transport_security,
-    )
+    app = mcp_endpoint.mcp.http_app(path="/mcp", stateless_http=True)
     headers = {"Accept": "application/json, text/event-stream"}
-    async with manager.run():
-        transport = httpx.ASGITransport(app=StreamableHTTPASGIApp(manager))
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as http:
             for index, query in enumerate(queries):
                 request = {
@@ -780,10 +774,10 @@ async def test_read_returns_an_exact_range(stored):
 
 
 async def test_mcp_tool_is_registered_read_only_with_flat_schema():
-    tools = {tool.name: tool for tool in await mcp_endpoint.mcp.list_tools()}
+    tools = {tool.name: tool for tool in await list_fastmcp_tools(mcp_endpoint.mcp)}
     tool = tools["session_history"]
-    assert tool.annotations.readOnlyHint is True
-    schema = tool.inputSchema
+    assert tool.annotations.read_only_hint is True
+    schema = tool.input_schema
     assert schema["required"] == ["action"]
     assert schema["properties"]["action"]["enum"] == ["search", "read", "overview"]
     assert set(schema["properties"]) == {
@@ -861,7 +855,7 @@ async def test_rest_route_answers_exactly_as_the_mcp_tool(stored, app, client, a
     from openviking.server.auth import get_session_request_context
 
     app.dependency_overrides[get_session_request_context] = lambda: CTX
-    result = await mcp_endpoint.mcp.call_tool("session_history", arguments)
+    result = await call_fastmcp_tool(mcp_endpoint.mcp, "session_history", arguments)
     mcp_text = (result[0] if isinstance(result, tuple) else result)[0].text
     resp = await client.post("/api/v1/sessions/history", json=arguments)
     assert resp.status_code == 200, resp.text

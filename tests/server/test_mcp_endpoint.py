@@ -60,6 +60,8 @@ from openviking_cli.exceptions import (
     UnauthenticatedError,
 )
 from openviking_cli.session.user_id import UserIdentifier
+from tests.utils.fastmcp_contract import call_tool as call_fastmcp_tool
+from tests.utils.fastmcp_contract import list_tools as list_fastmcp_tools
 
 DEFAULT_CTX = RequestContext(
     user=UserIdentifier.the_default_user("test_user"),
@@ -91,11 +93,11 @@ def test_get_ctx_raises_when_unset():
 
 
 async def test_privacy_tools_describe_placeholder_resolution_and_permissions():
-    tools = {tool.name: tool for tool in await mcp_endpoint.mcp.list_tools()}
+    tools = {tool.name: tool for tool in await list_fastmcp_tools(mcp_endpoint.mcp)}
     for name in ("privacy_tree", "privacy_resolve"):
-        assert tools[name].annotations.readOnlyHint is True
-    assert tools["privacy_upsert"].annotations.readOnlyHint is False
-    assert tools["privacy_upsert"].annotations.destructiveHint is True
+        assert tools[name].annotations.read_only_hint is True
+    assert tools["privacy_upsert"].annotations.read_only_hint is False
+    assert tools["privacy_upsert"].annotations.destructive_hint is True
     resolve_tool = tools["privacy_resolve"]
     assert (
         "{{ov_privacy:alice:viking://~/privacy/credential/github#/values/pat}}"
@@ -103,19 +105,20 @@ async def test_privacy_tools_describe_placeholder_resolution_and_permissions():
     )
     assert "SKILL.md" in resolve_tool.description
     assert "Authorization" in resolve_tool.description
-    assert set(resolve_tool.inputSchema["properties"]) == {"reference"}
-    assert resolve_tool.inputSchema["required"] == ["reference"]
-    assert set(tools["privacy_upsert"].inputSchema["required"]) == {
+    assert set(resolve_tool.input_schema["properties"]) == {"reference"}
+    assert resolve_tool.input_schema["required"] == ["reference"]
+    assert set(tools["privacy_upsert"].input_schema["required"]) == {
         "category",
         "target_key",
         "values",
     }
-    assert tools["privacy_upsert"].inputSchema["properties"]["values"]["type"] == "object"
+    assert tools["privacy_upsert"].input_schema["properties"]["values"]["type"] == "object"
 
 
 async def test_privacy_tools_merge_discover_and_resolve_without_echoing_saved_values(client):
     secrets = ["pat-original-marker", "pat-updated-marker", "username-private-marker"]
-    saved = await mcp_endpoint.mcp.call_tool(
+    saved = await call_fastmcp_tool(
+        mcp_endpoint.mcp,
         "privacy_upsert",
         {
             "category": "credential",
@@ -125,12 +128,12 @@ async def test_privacy_tools_merge_discover_and_resolve_without_echoing_saved_va
     )
     assert saved[1]["version"] == 1
     update = {"category": "credential", "target_key": "github", "values": {"pat": secrets[1]}}
-    patched = await mcp_endpoint.mcp.call_tool("privacy_upsert", update)
+    patched = await call_fastmcp_tool(mcp_endpoint.mcp, "privacy_upsert", update)
     assert patched[1]["version"] == 2
     assert [field["field"] for field in patched[1]["fields"]] == ["pat"]
-    repeated = await mcp_endpoint.mcp.call_tool("privacy_upsert", update)
+    repeated = await call_fastmcp_tool(mcp_endpoint.mcp, "privacy_upsert", update)
     assert repeated[1]["version"] == 2
-    tree = await mcp_endpoint.mcp.call_tool("privacy_tree", {"category": "credential"})
+    tree = await call_fastmcp_tool(mcp_endpoint.mcp, "privacy_tree", {"category": "credential"})
     response = await client.get(
         "/api/v1/privacy-configs/tree",
         params={"category": "credential"},
@@ -143,7 +146,8 @@ async def test_privacy_tools_merge_discover_and_resolve_without_echoing_saved_va
         assert '"values"' not in json.dumps(result[1])
     target = tree[1]["categories"][0]["targets"][0]
     assert target["version"] == 2
-    resolved = await mcp_endpoint.mcp.call_tool(
+    resolved = await call_fastmcp_tool(
+        mcp_endpoint.mcp,
         "privacy_resolve",
         {
             "reference": target["fields"][0]["reference"],
@@ -152,7 +156,8 @@ async def test_privacy_tools_merge_discover_and_resolve_without_echoing_saved_va
     assert resolved[1]["value"] == secrets[1]
     assert resolved[1]["version"] == 2
     assert "username" not in resolved[1]
-    retained = await mcp_endpoint.mcp.call_tool(
+    retained = await call_fastmcp_tool(
+        mcp_endpoint.mcp,
         "privacy_resolve",
         {
             "reference": "viking://~/privacy/credential/github#/values/username",
@@ -167,7 +172,8 @@ async def test_privacy_resolve_checks_owner_before_storage(service, monkeypatch,
     monkeypatch.setattr(service.privacy_configs, "exists", exists)
     token = _mcp_ctx.set(RequestContext(DEFAULT_CTX.user, role))
     try:
-        result = await mcp_endpoint.mcp.call_tool(
+        result = await call_fastmcp_tool(
+            mcp_endpoint.mcp,
             "privacy_resolve",
             {
                 "reference": build_privacy_field_reference(
@@ -178,13 +184,14 @@ async def test_privacy_resolve_checks_owner_before_storage(service, monkeypatch,
     finally:
         _mcp_ctx.reset(token)
     assert isinstance(result, CallToolResult)
-    assert result.isError is True
-    assert result.structuredContent["error"]["code"] == "PERMISSION_DENIED"
+    assert result.is_error is True
+    assert result.structured_content["error"]["code"] == "PERMISSION_DENIED"
     exists.assert_not_awaited()
 
 
 async def test_privacy_tools_keep_same_owner_in_other_accounts_isolated():
-    await mcp_endpoint.mcp.call_tool(
+    await call_fastmcp_tool(
+        mcp_endpoint.mcp,
         "privacy_upsert",
         {
             "category": "credential",
@@ -196,8 +203,9 @@ async def test_privacy_tools_keep_same_owner_in_other_accounts_isolated():
         RequestContext(UserIdentifier("another-account", DEFAULT_CTX.user.user_id), Role.USER)
     )
     try:
-        tree = await mcp_endpoint.mcp.call_tool("privacy_tree", {})
-        missing = await mcp_endpoint.mcp.call_tool(
+        tree = await call_fastmcp_tool(mcp_endpoint.mcp, "privacy_tree", {})
+        missing = await call_fastmcp_tool(
+            mcp_endpoint.mcp,
             "privacy_resolve",
             {
                 "reference": build_privacy_field_reference(
@@ -208,13 +216,14 @@ async def test_privacy_tools_keep_same_owner_in_other_accounts_isolated():
     finally:
         _mcp_ctx.reset(token)
     assert tree[1]["categories"] == []
-    assert missing.isError is True
-    assert missing.structuredContent["error"]["code"] == "NOT_FOUND"
+    assert missing.is_error is True
+    assert missing.structured_content["error"]["code"] == "NOT_FOUND"
     assert "account-private-marker" not in repr((tree, missing))
 
 
 async def test_privacy_tools_return_structured_errors_without_values():
-    await mcp_endpoint.mcp.call_tool(
+    await call_fastmcp_tool(
+        mcp_endpoint.mcp,
         "privacy_upsert",
         {
             "category": "credential",
@@ -245,16 +254,16 @@ async def test_privacy_tools_return_structured_errors_without_values():
         ),
     ]
     for name, arguments, code in cases:
-        result = await mcp_endpoint.mcp.call_tool(name, arguments)
+        result = await call_fastmcp_tool(mcp_endpoint.mcp, name, arguments)
         assert isinstance(result, CallToolResult)
-        assert result.isError is True
-        assert result.structuredContent["error"]["code"] == code
+        assert result.is_error is True
+        assert result.structured_content["error"]["code"] == code
         assert "private-input-marker" not in repr(result)
 
 
 async def test_privacy_tools_handle_disabled_service(service, monkeypatch):
     monkeypatch.setattr(service, "_privacy_config_service", None)
-    tree = await mcp_endpoint.mcp.call_tool("privacy_tree", {})
+    tree = await call_fastmcp_tool(mcp_endpoint.mcp, "privacy_tree", {})
     assert tree[1] == {"owner_user_id": DEFAULT_CTX.user.user_id, "categories": []}
     for name, arguments, code in [
         (
@@ -272,9 +281,9 @@ async def test_privacy_tools_handle_disabled_service(service, monkeypatch):
             "FAILED_PRECONDITION",
         ),
     ]:
-        result = await mcp_endpoint.mcp.call_tool(name, arguments)
-        assert result.isError is True
-        assert result.structuredContent["error"]["code"] == code
+        result = await call_fastmcp_tool(mcp_endpoint.mcp, name, arguments)
+        assert result.is_error is True
+        assert result.structured_content["error"]["code"] == code
         assert "disabled-private-marker" not in repr(result)
 
 
@@ -356,16 +365,16 @@ async def test_health_returns_unhealthy_when_no_service(monkeypatch):
 
 
 async def test_rule_search_tool_schema_and_annotations():
-    tools = {tool.name: tool for tool in await mcp_endpoint.mcp.list_tools()}
+    tools = {tool.name: tool for tool in await list_fastmcp_tools(mcp_endpoint.mcp)}
 
     tool = tools["rule_search"]
-    assert tool.annotations.readOnlyHint is True
-    assert tool.annotations.destructiveHint is False
-    assert set(tool.inputSchema["properties"]) == {
+    assert tool.annotations.read_only_hint is True
+    assert tool.annotations.destructive_hint is False
+    assert set(tool.input_schema["properties"]) == {
         "task_context",
         "rule_probability_threshold",
     }
-    assert tool.inputSchema["required"] == ["task_context"]
+    assert tool.input_schema["required"] == ["task_context"]
 
 
 async def test_rule_search_returns_rendered_rules(service, monkeypatch):
@@ -404,10 +413,10 @@ async def test_search_returns_scoped_hits_until_min_score_excludes_them(client_w
 
 
 async def test_search_tools_expose_only_context_type_parameter():
-    tools = {tool.name: tool for tool in await mcp_endpoint.mcp.list_tools()}
+    tools = {tool.name: tool for tool in await list_fastmcp_tools(mcp_endpoint.mcp)}
 
     for tool_name in ("find", "search"):
-        properties = tools[tool_name].inputSchema["properties"]
+        properties = tools[tool_name].input_schema["properties"]
         assert "context_type" in properties
         assert properties["context_type"]["description"] == (
             "Filter results to one or more context types: memory, resource, or skill."
@@ -418,19 +427,19 @@ async def test_search_tools_expose_only_context_type_parameter():
 
 
 async def test_retrieval_tools_expose_tag_parameters_with_compatible_defaults():
-    tools = {tool.name: tool for tool in await mcp_endpoint.mcp.list_tools()}
+    tools = {tool.name: tool for tool in await list_fastmcp_tools(mcp_endpoint.mcp)}
 
     for tool_name in ("find", "search", "list", "tree", "grep"):
-        properties = tools[tool_name].inputSchema["properties"]
+        properties = tools[tool_name].input_schema["properties"]
         assert properties["tags"]["type"] == "array"
         assert properties["tags"]["description"] == (
             "Filter results by tags; every supplied tag must match and use k=v format "
             "(for example, team=search)."
         )
-        assert "tags" not in tools[tool_name].inputSchema.get("required", [])
+        assert "tags" not in tools[tool_name].input_schema.get("required", [])
 
     for tool_name in ("list", "tree", "grep"):
-        properties = tools[tool_name].inputSchema["properties"]
+        properties = tools[tool_name].input_schema["properties"]
         assert properties["include_tags"]["type"] == "boolean"
         assert properties["include_tags"]["default"] is False
         assert properties["include_tags"]["description"] == (
@@ -446,8 +455,8 @@ async def test_retrieval_tools_expose_tag_parameters_with_compatible_defaults():
 async def test_search_marks_every_context_only_parameter_in_its_description():
     from openviking.server.routers.search import CONTEXT_ONLY_FIELDS
 
-    tools = {tool.name: tool for tool in await mcp_endpoint.mcp.list_tools()}
-    properties = tools["search"].inputSchema["properties"]
+    tools = {tool.name: tool for tool in await list_fastmcp_tools(mcp_endpoint.mcp)}
+    properties = tools["search"].input_schema["properties"]
     context_only = {*CONTEXT_ONLY_FIELDS, *mcp_endpoint._MCP_CONTEXT_ONLY_ALIASES}
 
     # List mode rejects these, and the parameter description is the only place a
@@ -481,12 +490,12 @@ async def test_tool_schemas_are_portable():
             if isinstance(node.get(key), dict):
                 assert_portable(node[key], f"{path}.{key}")
 
-    tools = await mcp_endpoint.mcp.list_tools()
+    tools = await list_fastmcp_tools(mcp_endpoint.mcp)
     assert tools
     for tool in tools:
-        assert_portable(tool.inputSchema, tool.name)
+        assert_portable(tool.input_schema, tool.name)
 
-    schemas = {tool.name: tool.inputSchema for tool in tools}
+    schemas = {tool.name: tool.input_schema for tool in tools}
     uri = "viking://resources/docs"
     for name, pattern in (("grep", ["TODO"]), ("glob", "**/*.md")):
         validator = Draft202012Validator(schemas[name])
@@ -902,7 +911,7 @@ async def test_search_mode_defaults_preserve_list_threshold_but_not_context_thre
 
 
 async def test_retrieval_tools_describe_advanced_parameters_without_changing_contracts():
-    tools = {tool.name: tool for tool in await mcp_endpoint.mcp.list_tools()}
+    tools = {tool.name: tool for tool in await list_fastmcp_tools(mcp_endpoint.mcp)}
     assert "recall" not in tools
     shared = {"level": "array", "context_type": "array", "events_time_decay_protection": "string"}
     context = {
@@ -923,7 +932,7 @@ async def test_retrieval_tools_describe_advanced_parameters_without_changing_con
             {"detail": "auto", "dedup_turns": 0, "peer_scope": "all", "rewrite": "off"},
         ),
     ):
-        schema = tools[name].inputSchema
+        schema = tools[name].input_schema
         fields = schema["properties"]
         assert set(types).isdisjoint(schema.get("required", []))
         assert {key: fields[key]["type"] for key in types} == types
@@ -934,7 +943,7 @@ async def test_retrieval_tools_describe_advanced_parameters_without_changing_con
         decay = fields["events_time_decay_protection"]["description"]
         assert "updated_at" in decay and "non-empty query" in decay
 
-    search = tools["search"].inputSchema["properties"]
+    search = tools["search"].input_schema["properties"]
     assert search["mode"]["enum"] == ["list", "context"]
     assert search["detail"]["enum"] == ["auto", "abstract", "overview", "full"]
     assert search["rewrite"]["enum"] == ["off", "auto"]
@@ -1065,21 +1074,21 @@ async def test_read_batch(service):
     visible = "viking://resources/read-batch/visible.md"
     missing = "viking://resources/read-batch/missing.md"
     arguments = {"uris": [missing, visible]}
-    failed = await mcp_endpoint.mcp.call_tool("read", arguments)
-    assert isinstance(failed, CallToolResult) and failed.isError
-    assert failed.structuredContent is None
+    failed = await call_fastmcp_tool(mcp_endpoint.mcp, "read", arguments)
+    assert isinstance(failed, CallToolResult) and failed.is_error
+    assert failed.structured_content is None
     assert f"=== {missing} ===\nNOT_FOUND:" in failed.content[0].text
     assert f"=== {visible} ===\nNOT_FOUND:" in failed.content[0].text
 
     await service.viking_fs.write_file(visible, "Visible batch content", ctx=DEFAULT_CTX)
-    partial = await mcp_endpoint.mcp.call_tool("read", arguments)
+    partial = await call_fastmcp_tool(mcp_endpoint.mcp, "read", arguments)
     assert isinstance(partial, list) and len(partial) == 1
     assert isinstance(partial[0], TextContent)
     assert partial[0].text.startswith(f"=== {missing} ===\nNOT_FOUND:")
     assert partial[0].text.endswith(f"=== {visible} ===\nVisible batch content")
-    assert await mcp_endpoint.mcp.call_tool("read", {"uri": arguments["uris"]}) == partial
+    assert await call_fastmcp_tool(mcp_endpoint.mcp, "read", {"uri": arguments["uris"]}) == partial
     for key in ("uri", "uris"):
-        single = await mcp_endpoint.mcp.call_tool("read", {key: visible})
+        single = await call_fastmcp_tool(mcp_endpoint.mcp, "read", {key: visible})
         assert single == [TextContent(type="text", text="Visible batch content")]
 
 
@@ -1093,7 +1102,8 @@ async def test_read_passes_offset_limit_to_visible_read(service):
     )
     assert await read(uri) == visible
 
-    result = await mcp_endpoint.mcp.call_tool(
+    result = await call_fastmcp_tool(
+        mcp_endpoint.mcp,
         "read",
         {
             "uris": uri,
@@ -1118,16 +1128,16 @@ async def test_read_passes_offset_limit_to_visible_read(service):
     ],
 )
 async def test_read_rejects_ambiguous_or_missing_uri(arguments, message):
-    result = await mcp_endpoint.mcp.call_tool("read", arguments)
+    result = await call_fastmcp_tool(mcp_endpoint.mcp, "read", arguments)
 
     assert isinstance(result, CallToolResult)
-    assert result.isError is True
+    assert result.is_error is True
     assert result.content[0].text.startswith("INVALID_ARGUMENT: ")
     assert message in result.content[0].text
 
 
-def test_read_schema_offers_uri_and_uris():
-    schema = mcp_endpoint.mcp._tool_manager.get_tool("read").parameters
+async def test_read_schema_offers_uri_and_uris():
+    schema = (await mcp_endpoint.mcp.get_tool("read")).parameters
     assert schema["properties"]["uri"]["type"] == "string"
     assert "items" not in schema["properties"]["uri"]
     assert schema["properties"]["uris"]["type"] == "array"
@@ -1160,13 +1170,13 @@ async def test_read_image_returns_native_mcp_content(monkeypatch, uri, image_byt
             mcps=SimpleNamespace(read_live_context=AsyncMock(return_value=None)),
         ),
     )
-    result = await mcp_endpoint.mcp.call_tool("read", {"uris": uri})
+    result = await call_fastmcp_tool(mcp_endpoint.mcp, "read", {"uris": uri})
 
     assert isinstance(result, list)
     assert isinstance(result[0], TextContent)
     assert result[0].text == f"Source: {uri}"
     assert isinstance(result[1], ImageContent)
-    assert result[1].mimeType == mime_type
+    assert result[1].mime_type == mime_type
     assert base64.b64decode(result[1].data) == image_bytes
     read_file_bytes.assert_awaited_once_with(uri, ctx=DEFAULT_CTX)
     read_visible.assert_not_awaited()
@@ -1192,14 +1202,14 @@ async def test_read_mixed_batch_preserves_source_order(monkeypatch):
     text_uri = "viking://resources/notes.md"
     image_uri = "viking://resources/chart.jpg"
 
-    result = await mcp_endpoint.mcp.call_tool("read", {"uris": [text_uri, image_uri]})
+    result = await call_fastmcp_tool(mcp_endpoint.mcp, "read", {"uris": [text_uri, image_uri]})
 
     assert isinstance(result, list)
     assert [block.type for block in result] == ["text", "text", "text", "image"]
     assert result[0].text == f"=== {text_uri} ==="
     assert result[1].text == "notes"
     assert result[2].text == f"=== {image_uri} ==="
-    assert result[3].mimeType == "image/jpeg"
+    assert result[3].mime_type == "image/jpeg"
 
 
 @pytest.mark.parametrize(
@@ -1229,13 +1239,13 @@ async def test_read_audio_returns_native_mcp_content(monkeypatch, uri, audio_byt
         ),
     )
 
-    result = await mcp_endpoint.mcp.call_tool("read", {"uris": uri})
+    result = await call_fastmcp_tool(mcp_endpoint.mcp, "read", {"uris": uri})
 
     assert isinstance(result, list)
     assert isinstance(result[0], TextContent)
     assert result[0].text == f"Source: {uri}"
     assert isinstance(result[1], AudioContent)
-    assert result[1].mimeType == mime_type
+    assert result[1].mime_type == mime_type
     assert base64.b64decode(result[1].data) == audio_bytes
 
 
@@ -1380,7 +1390,7 @@ async def test_read_rejects_media_batch_over_aggregate_limit_before_read(monkeyp
         ),
     )
 
-    result = await mcp_endpoint.mcp.call_tool("read", {"uris": [first_uri, second_uri]})
+    result = await call_fastmcp_tool(mcp_endpoint.mcp, "read", {"uris": [first_uri, second_uri]})
 
     assert isinstance(result, list)
     assert "combined media size" in result[3].text
@@ -1410,9 +1420,9 @@ async def test_read_svg_remains_text(monkeypatch):
 
 
 async def test_read_tool_has_no_structured_output_schema():
-    tools = {tool.name: tool for tool in await mcp_endpoint.mcp.list_tools()}
+    tools = {tool.name: tool for tool in await list_fastmcp_tools(mcp_endpoint.mcp)}
 
-    assert tools["read"].outputSchema is None
+    assert tools["read"].output_schema is None
 
 
 # ---------------------------------------------------------------------------
@@ -1512,10 +1522,12 @@ async def test_filesystem_tools_reject_a_malformed_tag_filter(
     fs_call = AsyncMock()
     monkeypatch.setattr(service.fs, fs_method, fs_call)
 
-    result = await mcp_endpoint.mcp.call_tool(tool_name, {**arguments, "tags": ["team:search"]})
+    result = await call_fastmcp_tool(
+        mcp_endpoint.mcp, tool_name, {**arguments, "tags": ["team:search"]}
+    )
 
     assert isinstance(result, CallToolResult)
-    assert result.isError is True
+    assert result.is_error is True
     assert result.content[0].text == (
         "INVALID_ARGUMENT: invalid search tag 'team:search': expected strict k=v format"
     )
@@ -1827,11 +1839,11 @@ def _stat_service(monkeypatch, stat):
 
 
 async def test_download_tool_is_registered_read_only():
-    tools = {tool.name: tool for tool in await mcp_endpoint.mcp.list_tools()}
+    tools = {tool.name: tool for tool in await list_fastmcp_tools(mcp_endpoint.mcp)}
 
     tool = tools["download"]
-    assert set(tool.inputSchema["properties"]) == {"uri"}
-    assert tool.annotations.readOnlyHint is True
+    assert set(tool.input_schema["properties"]) == {"uri"}
+    assert tool.annotations.read_only_hint is True
     assert tool.description.startswith("Get a short-lived URL for downloading")
 
 
@@ -2301,18 +2313,18 @@ async def test_write_and_live_context_read_roundtrip(service, monkeypatch):
 
     tool = Tool(
         name="current",
-        inputSchema={"type": "object", "properties": {"city": {"type": "string"}}},
-        annotations=ToolAnnotations(readOnlyHint=True),
+        input_schema={"type": "object", "properties": {"city": {"type": "string"}}},
+        annotations=ToolAnnotations(read_only_hint=True),
     )
     monkeypatch.setattr(
         service.mcps,
         "_discover",
-        AsyncMock(return_value=(SimpleNamespace(protocolVersion="2025-03-26"), [tool])),
+        AsyncMock(return_value=(SimpleNamespace(protocol_version="2025-03-26"), [tool])),
     )
     upstream = SimpleNamespace(
         initialize=AsyncMock(),
         call_tool=AsyncMock(
-            return_value=CallToolResult(content=[], structuredContent={"temperature": 23})
+            return_value=CallToolResult(content=[], structured_content={"temperature": 23})
         ),
     )
 
@@ -2364,12 +2376,12 @@ async def test_write_and_live_context_read_roundtrip(service, monkeypatch):
         "mounts"
     ] == []
 
-    tool.annotations = ToolAnnotations(readOnlyHint=False, destructiveHint=True)
+    tool.annotations = ToolAnnotations(read_only_hint=False, destructive_hint=True)
     await service.mcps.sync("weather", DEFAULT_CTX, target_uri=tools_root, wait=True)
     assert "Invoke the MCP tool explicitly" in await read(uris=uri)
     assert upstream.call_tool.await_count == 2
     invoked = await mcp_endpoint.invoke_mcp_tool(tool_uri, {"city": "Beijing"})
-    assert invoked.structuredContent == {"temperature": 23}
+    assert invoked.structured_content == {"temperature": 23}
     assert upstream.call_tool.await_count == 3
 
     await service.mcps.unmount(uri, DEFAULT_CTX, wait=True)
@@ -2493,25 +2505,27 @@ async def test_write_user_managed_subtree_rejected(service):
 
 
 async def test_write_tool_schema_is_portable():
-    tools = {tool.name: tool for tool in await mcp_endpoint.mcp.list_tools()}
-    props = tools["write"].inputSchema["properties"]
+    tools = {tool.name: tool for tool in await list_fastmcp_tools(mcp_endpoint.mcp)}
+    props = tools["write"].input_schema["properties"]
     assert props["uri"]["type"] == "string"
     assert props["content"]["type"] == "string"
     assert props["mode"]["enum"] == ["replace", "append", "create"]
     assert props["resolve_conflicts"]["type"] == "boolean"
     assert props["resolve_conflicts"]["default"] is False
-    assert "resolve_conflicts" not in tools["write"].inputSchema.get("required", [])
-    assert {"uri", "content"} <= set(tools["write"].inputSchema.get("required", []))
+    assert "resolve_conflicts" not in tools["write"].input_schema.get("required", [])
+    assert {"uri", "content"} <= set(tools["write"].input_schema.get("required", []))
 
 
 async def test_edit_tool_schema_is_portable():
-    tools = {tool.name: tool for tool in await mcp_endpoint.mcp.list_tools()}
-    props = tools["edit"].inputSchema["properties"]
+    tools = {tool.name: tool for tool in await list_fastmcp_tools(mcp_endpoint.mcp)}
+    props = tools["edit"].input_schema["properties"]
     assert props["uri"]["type"] == "string"
     assert props["old_string"]["type"] == "string"
     assert props["new_string"]["type"] == "string"
     assert props["replace_all"]["type"] == "boolean"
-    assert {"uri", "old_string", "new_string"} <= set(tools["edit"].inputSchema.get("required", []))
+    assert {"uri", "old_string", "new_string"} <= set(
+        tools["edit"].input_schema.get("required", [])
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -2730,8 +2744,8 @@ async def test_privacy_upsert_description_is_a_label_shown_by_the_tree(service):
     from mcp.server.fastmcp.exceptions import ToolError
 
     privacy = service.privacy_configs
-    tools = {tool.name: tool for tool in await mcp_endpoint.mcp.list_tools()}
-    description_schema = tools["privacy_upsert"].inputSchema["properties"]["description"]
+    tools = {tool.name: tool for tool in await list_fastmcp_tools(mcp_endpoint.mcp)}
+    description_schema = tools["privacy_upsert"].input_schema["properties"]["description"]
 
     def tools_schema_max_length():
         return next(
@@ -2741,14 +2755,16 @@ async def test_privacy_upsert_description_is_a_label_shown_by_the_tree(service):
         )
 
     async def upsert(**arguments):
-        result = await mcp_endpoint.mcp.call_tool(
-            "privacy_upsert", {"category": "credential", "target_key": "github", **arguments}
+        result = await call_fastmcp_tool(
+            mcp_endpoint.mcp,
+            "privacy_upsert",
+            {"category": "credential", "target_key": "github", **arguments},
         )
         assert not isinstance(result, CallToolResult), result
         return result
 
     async def tree_targets():
-        tree = await mcp_endpoint.mcp.call_tool("privacy_tree", {"category": "credential"})
+        tree = await call_fastmcp_tool(mcp_endpoint.mcp, "privacy_tree", {"category": "credential"})
         return {target["target_key"]: target for target in tree[1]["categories"][0]["targets"]}
 
     await upsert(values={"pat": "description-secret-1"}, description="GitHub PAT for acme")
@@ -2774,7 +2790,8 @@ async def test_privacy_upsert_description_is_a_label_shown_by_the_tree(service):
 
     assert tools_schema_max_length() == 500
     with pytest.raises(ToolError):
-        await mcp_endpoint.mcp.call_tool(
+        await call_fastmcp_tool(
+            mcp_endpoint.mcp,
             "privacy_upsert",
             {
                 "category": "credential",
@@ -2793,12 +2810,12 @@ async def test_privacy_tree_leaves_auto_out_unless_named(client, service):
     await privacy.insert_values(
         DEFAULT_CTX, "auto", "github-tree01", {"token": "tree-auto-secret-1"}
     )
-    tools = {tool.name: tool for tool in await mcp_endpoint.mcp.list_tools()}
+    tools = {tool.name: tool for tool in await list_fastmcp_tools(mcp_endpoint.mcp)}
     assert 'category="auto"' in tools["privacy_tree"].description
 
-    tree = await mcp_endpoint.mcp.call_tool("privacy_tree", {})
+    tree = await call_fastmcp_tool(mcp_endpoint.mcp, "privacy_tree", {})
     assert [node["category"] for node in tree[1]["categories"]] == ["credential"]
-    named = await mcp_endpoint.mcp.call_tool("privacy_tree", {"category": "auto"})
+    named = await call_fastmcp_tool(mcp_endpoint.mcp, "privacy_tree", {"category": "auto"})
     [node] = named[1]["categories"]
     assert node["category"] == "auto"
     assert [target["target_key"] for target in node["targets"]] == ["github-tree01"]

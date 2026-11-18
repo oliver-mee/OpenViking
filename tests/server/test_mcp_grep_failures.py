@@ -26,6 +26,7 @@ from openviking.server.dependencies import set_service
 from openviking.server.identity import RequestContext, Role
 from openviking_cli.exceptions import NotFoundError, PermissionDeniedError
 from openviking_cli.session.user_id import UserIdentifier
+from tests.utils.fastmcp_contract import call_tool as call_fastmcp_tool
 
 CTX = RequestContext(user=UserIdentifier.the_default_user("test_user"), role=Role.ROOT)
 URI = "viking://user/test_user/memories"
@@ -49,7 +50,7 @@ def _identity():
     [
         (NotFoundError(URI, "file"), "NOT_FOUND"),
         (PermissionDeniedError("access denied"), "PERMISSION_DENIED"),
-        (RuntimeError("vector store unreachable"), "RuntimeError"),
+        (RuntimeError("vector store unreachable"), "INTERNAL"),
     ],
     ids=["not-found", "permission-denied", "backend-error"],
 )
@@ -59,11 +60,41 @@ async def test_a_failure_is_not_reported_as_no_matches(exc, code):
 
     _install(grep)
 
-    result = await mcp_endpoint.mcp.call_tool("grep", {"uri": URI, "pattern": "anything"})
-    assert isinstance(result, CallToolResult) and result.isError
+    result = await call_fastmcp_tool(mcp_endpoint.mcp, "grep", {"uri": URI, "pattern": "anything"})
+    assert isinstance(result, CallToolResult) and result.is_error
     out = result.content[0].text
     assert "No matches found" not in out
-    assert f"anything: {code}: {exc}" in out
+    assert code in out
+
+
+@pytest.mark.asyncio
+async def test_a_genuine_miss_still_reads_as_no_matches():
+    async def grep(uri, pattern, **kwargs):
+        return {"matches": []}
+
+    _install(grep)
+
+    assert await mcp_endpoint.grep(uri=URI, pattern="anything") == (
+        "No matches found for pattern(s): anything"
+    )
+
+
+@pytest.mark.asyncio
+async def test_one_failing_pattern_does_not_cost_the_others_their_matches():
+    async def grep(uri, pattern, **kwargs):
+        if pattern == "bad":
+            raise RuntimeError("boom")
+        return {"matches": [{"uri": f"{URI}/a.md", "line": 3, "content": "hit"}]}
+
+    _install(grep)
+
+    out = await mcp_endpoint.grep(uri=URI, pattern=["good", "bad"])
+
+    assert "hit" in out and "L3" in out
+    assert "Patterns that could not be searched:" in out
+    assert "bad: INTERNAL:" in out
+    assert "boom" not in out
+    assert "Reference:" in out
 
 
 @pytest.mark.asyncio
@@ -73,12 +104,16 @@ async def test_every_pattern_failing_reports_each_one():
 
     _install(grep)
 
-    result = await mcp_endpoint.mcp.call_tool("grep", {"uri": URI, "pattern": ["one", "two"]})
-    assert isinstance(result, CallToolResult) and result.isError
+    result = await call_fastmcp_tool(
+        mcp_endpoint.mcp, "grep", {"uri": URI, "pattern": ["one", "two"]}
+    )
+    assert isinstance(result, CallToolResult) and result.is_error
     out = result.content[0].text
     assert out.startswith("grep failed for every pattern:")
-    assert "one: RuntimeError: boom-one" in out
-    assert "two: RuntimeError: boom-two" in out
+    assert "one: INTERNAL:" in out
+    assert "two: INTERNAL:" in out
+    assert "boom-one" not in out and "boom-two" not in out
+    assert out.count("Reference:") == 2
 
 
 @pytest.mark.asyncio
