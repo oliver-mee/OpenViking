@@ -20,9 +20,9 @@ test("both marketplace catalogs point at this directory under the manifest's nam
   assert.equal(root.name, "openviking");
   assert.deepEqual(root.plugins.find((p) => p?.name === PLUGIN_NAME)?.source, {
     source: "git-subdir",
-    url: "https://github.com/volcengine/OpenViking.git",
+    url: "https://github.com/oliver-mee/OpenViking.git",
     path: "examples/agent-hook-plugin",
-    ref: "main",
+    ref: "ome/deploy",
   });
   const local = readJson(join(repoRoot, "examples", ".claude-plugin", "marketplace.json"));
   assert.equal(local.name, "openviking");
