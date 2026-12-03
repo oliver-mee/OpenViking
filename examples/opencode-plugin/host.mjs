@@ -28,6 +28,7 @@ const textOf = (content) => (Array.isArray(content) ? content : [])
   .filter((item) => item?.type === "text" && typeof item.text === "string")
   .map((item) => item.text)
   .join("\n\n")
+const legacyRows = (rows) => Array.isArray(rows) ? rows.filter((row) => Array.isArray(row) && row[1]) : []
 
 function errorText(error) {
   if (typeof error === "string") return error
@@ -60,32 +61,49 @@ function turnOf(message) {
 }
 
 /** @param {import("./lib/shared/flow/host.d.mts").DecodeInput} input */
-export function decode({ cursor = {}, payload = {} }) {
+export function decode({ cursor = {}, payload = {} }, legacyMessages = []) {
   const messages = Array.isArray(payload.messages) ? payload.messages : []
-  const sent = new Set(Array.isArray(cursor.ids) ? cursor.ids : [])
+  const recovered = Array.isArray(cursor.legacyRecovered) ? cursor.legacyRecovered : []
+  const sent = new Set([...(Array.isArray(cursor.ids) ? cursor.ids : []), ...recovered])
+  const outstanding = Array.isArray(cursor.legacyPending)
+    ? cursor.legacyPending.filter((id) => !sent.has(id))
+    : []
   // The 0.5 plugin kept the id of the last message it captured in plugin storage.
   const after = cursor.after ? messages.findIndex((message) => message?.id === cursor.after) : -1
   for (const message of messages.slice(0, after + 1)) if (message?.id) sent.add(message.id)
-  const pending = messages.filter((message) => message?.id && !sent.has(message.id)).map(turnOf).filter(Boolean)
   // Bounded by the context window: an id no longer in it cannot come back.
   const present = new Set(messages.map((message) => message?.id))
+  const restored = legacyRows(legacyMessages).flatMap(([id, message]) => {
+    if (!outstanding.includes(id) || present.has(id)) return []
+    const parts = legacyRows(message.parts).map(([, part]) => part)
+    if (!parts.length || !["user", "assistant"].includes(message.role)) return []
+    return [{ role: message.role, content: textOf(parts), turnId: id, payload: { role: message.role, content: parts } }]
+  })
+  const pending = [...restored, ...messages
+    .filter((message) => message?.id && !sent.has(message.id)).map(turnOf).filter(Boolean)]
   const kept = [...sent].filter((id) => present.has(id))
   return {
     turns: pending,
-    cursorAfter: (count) => ({ ids: [...kept, ...pending.slice(0, count).map((turn) => turn.turnId)] }),
+    cursorAfter(count) {
+      const settled = new Set(pending.slice(0, count).map((turn) => turn.turnId))
+      const remaining = outstanding.filter((id) => !settled.has(id))
+      const carried = [...recovered, ...outstanding.filter((id) => settled.has(id))]
+      return {
+        ids: [...kept, ...settled],
+        ...(remaining.length ? { legacyPending: remaining } : {}),
+        ...(carried.length ? { legacyRecovered: carried } : {}),
+      }
+    },
   }
 }
 
-/** The ids the 0.5 plugin marked captured in its own state file, or [] when it has none. */
-function legacyCapturedIds(dataDir, sessionID) {
-  if (!dataDir || !sessionID) return []
+function legacySession(dataDir, sessionID) {
+  if (!dataDir || !sessionID) return null
   try {
     const state = JSON.parse(readFileSync(join(dataDir, "openviking-session-state.json"), "utf8"))
-    return (state.sessions?.[sessionID]?.messages ?? [])
-      .filter(([, message]) => message?.captured)
-      .map(([id]) => id)
+    return state.sessions?.[sessionID] ?? null
   } catch {
-    return []
+    return null
   }
 }
 
@@ -129,12 +147,23 @@ export function createOpencodeHost({ dataDir = "", mcpEnabled = true } = {}) {
         legacy: { sessionID: payload.sessionID, after: payload.storedCursor },
       }
     },
-    decode,
+    decode(input) {
+      const legacy = input.cursor?.legacyPending?.length
+        ? legacySession(dataDir, input.payload?.sessionID)
+        : null
+      return decode(input, legacy?.messages)
+    },
     legacyCursor(_nativeId, read) {
-      const ids = legacyCapturedIds(dataDir, read.legacy?.sessionID)
+      const legacy = legacySession(dataDir, read.legacy?.sessionID)
+      const rows = legacyRows(legacy?.messages)
+      const ids = rows.filter(([, message]) => message?.captured).map(([id]) => id)
+      const pending = rows.filter(([, message]) => !message?.captured && message?.parts?.length).map(([id]) => id)
       const after = read.legacy?.after
-      if (ids.length === 0 && !after) return undefined
-      return { ids, ...(after ? { after } : {}) }
+      if (!legacy && !after) return undefined
+      const uncommitted = legacy?.captureSeq !== undefined
+        ? legacy.captureSeq > (legacy.committedSeq ?? 0)
+        : !legacy || (legacy.lastActivityAt ?? 0) > (legacy.lastCommitTime ?? 0)
+      return { ids, ...(after ? { after } : {}), legacyPending: pending, legacyUncommitted: uncommitted }
     },
     tool(payload) {
       const name = normalizeToolName(payload.tool)

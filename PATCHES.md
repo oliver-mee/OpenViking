@@ -14,7 +14,7 @@ The previous deploy tip was `3148abd9a885febf38761c86f097201ac93a0745` (base
 | `ad105c6b7` | Historical release record. Use current version manifests and the tagged build command. |
 | `78e686513`, `b12bec4f` | Keep the namespaced `ome/deploy` ref and native marketplace routing. |
 | `dab607f16`, `56b2d5c92` | Claude, Codex and OpenCode rely on Toolkit for shared skills. Other hosts keep their generated copy. |
-| `b196f4ef2` | Use upstream's per-session lock and atomic state files. Read old capture cursors through the existing migration path. |
+| `b196f4ef2` | Use upstream's per-session lock and atomic state files. Migrate old capture cursors, commit watermarks and pending messages that have left the native conversation window. |
 | `b59b467f1` | Begin OpenCode recall on prompt intake, then wait at model context construction with a per-message deadline and replay ledger. |
 | `4662c70b3` | Keep upstream's standalone Doctor with read-only config resolution. Port native RPC diagnostics and intentional capture-before-commit through the shared lock. |
 | `333ecbe5b`, `66da63aed` | Port opt-in skill experience enrichment, including unpaged UTF-8 file reads. |

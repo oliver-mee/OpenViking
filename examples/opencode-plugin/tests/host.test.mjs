@@ -51,11 +51,23 @@ test("an upgraded session resumes from the 0.5 storage cursor and state file", a
   try {
     await writeFile(join(dataDir, "openviking-session-state.json"), JSON.stringify({
       version: 2,
-      sessions: { ses_1: { ovSessionId: "oc-ses_1", messages: [["msg_user", { captured: true }], ["msg_assistant", { captured: false }]] } },
+      sessions: { ses_1: { ovSessionId: "oc-ses_1", captureSeq: 1, committedSeq: 1, messages: [
+        ["msg_user", { captured: true }],
+        ["msg_old", { role: "user", captured: false, parts: [["text", { type: "text", text: "recover from disk" }]] }],
+        ["msg_assistant", { captured: false }],
+      ] } },
     }))
     const legacyHost = createOpencodeHost({ dataDir })
     const read = legacyHost.read("execution.ended", { sessionID: "ses_1", storedCursor: undefined })
-    assert.deepEqual(legacyHost.legacyCursor("ses_1", read), { ids: ["msg_user"] })
+    const cursor = legacyHost.legacyCursor("ses_1", read)
+    assert.deepEqual(cursor, { ids: ["msg_user"], legacyPending: ["msg_old"], legacyUncommitted: false })
+    const payload = { sessionID: "ses_1", messages: conversation }
+    const decoded = legacyHost.decode({ cursor, payload })
+    assert.deepEqual(decoded.turns.map((turn) => turn.turnId), ["msg_old", "msg_assistant"])
+    assert.equal(turnMessages(decoded, cfg)[0].parts[0].text, "recover from disk")
+    const partlySent = decoded.cursorAfter(1)
+    const replay = { ...payload, messages: [{ id: "msg_old", type: "user", text: "recover from disk" }, ...conversation] }
+    assert.deepEqual(legacyHost.decode({ cursor: partlySent, payload: replay }).turns.map((turn) => turn.turnId), ["msg_assistant"])
     assert.equal(legacyHost.legacyCursor("ses_2", legacyHost.read("execution.ended", { sessionID: "ses_2" })), undefined)
   } finally {
     await rm(dataDir, { recursive: true, force: true })
