@@ -201,6 +201,8 @@ bot = [
   "mcp>=2.3,<3",
   # All optional features included by default
   "langfuse>=3.0.0",
+  # Langfuse uses pydantic.v1, whose shim supports Python 3.14 from Pydantic 2.13.
+  "pydantic>=2.13; python_version >= '3.14'",
   "python-telegram-bot[socks]>=21.0",
   "lark-oapi>=1.0.0",
   "dingtalk-stream>=0.4.0",
