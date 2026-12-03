@@ -232,3 +232,35 @@ test("the prompt hook returns before recall and the context hook replays after r
   assert.deepEqual(later, modelEvent)
   await resumed.dispose()
 })
+
+test("a slow profile does not delay ready recall and carries forward once", async () => {
+  let finishFirst
+  let time = 100
+  const recall = createV2Recall({
+    ctx: {},
+    config: { recallWaitMs: 10 },
+    now: () => time,
+    prepare(event, { publishRecall }) {
+      if (event.messageID === "first") {
+        publishRecall("ready recall")
+        return new Promise((resolve) => { finishFirst = resolve })
+      }
+      return Promise.resolve({ context: "next recall" })
+    },
+  })
+  const sessionID = "s"
+  const modelEvent = (id) => ({ sessionID, messages: [{ id, role: "user", content: "question" }] })
+  recall.prefetch({ sessionID, messageID: "first" })
+  await Promise.resolve()
+  time += 11
+  const first = modelEvent("first")
+  await recall.inject(first)
+  assert.equal(first.messages[0].content[0].text, "ready recall")
+  finishFirst({ startContext: "late profile" })
+  await new Promise((resolve) => setImmediate(resolve))
+  recall.prefetch({ sessionID, messageID: "next" })
+  const next = modelEvent("next")
+  await recall.inject(next)
+  assert.equal(next.messages[0].content[0].text, "late profile\n\nnext recall")
+  await recall.dispose()
+})

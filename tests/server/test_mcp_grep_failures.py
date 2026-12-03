@@ -216,4 +216,5 @@ async def test_grep_reports_matches_limits_and_errors_for_separate_patterns():
     assert out.startswith("Found 1 match(es) across 3 pattern(s):")
     assert "L3 [complete]: hit" in out
     assert "Capped patterns: capped\n" in out
-    assert "Patterns that could not be searched:\n  broken: RuntimeError: boom" in out
+    assert "Patterns that could not be searched:\n  broken: INTERNAL:" in out
+    assert "Reference:" in out and "boom" not in out

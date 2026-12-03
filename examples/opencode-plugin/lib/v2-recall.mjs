@@ -53,13 +53,19 @@ export function createV2Recall({
     lifetimes.set(sessionID, lifetime)
     const key = entryKey(sessionID, messageID)
     if (pending.has(key)) return
-    const result = Promise.resolve().then(() => prepare(event, { deadline, signal: lifetime.signal }))
+    const entry = { sessionID, signal: lifetime.signal, startedAt, deadline }
+    entry.result = Promise.resolve().then(() => prepare(event, {
+      deadline,
+      signal: lifetime.signal,
+      publishStart: (text) => { entry.start = { text, finishedAt: now() } },
+      publishRecall: (text) => { entry.recall = { text, finishedAt: now() } },
+    }))
       .then((value) => ({ ...value, finishedAt: now() }))
       .catch((error) => {
         if (!lifetime.signal.aborted) logHookError("session.prompt", error)
         return {}
       })
-    pending.set(key, { sessionID, signal: lifetime.signal, startedAt, deadline, result })
+    pending.set(key, entry)
   }
 
   async function inject(event) {
@@ -130,14 +136,17 @@ export function createV2Recall({
     if (entry.signal.aborted) return ""
     const carried = carryover.get(entry.sessionID)
     carryover.delete(entry.sessionID)
-    const onTime = result && (waitMs === 0 || result.finishedAt <= entry.deadline)
-    if (!onTime) {
+    const onTime = (part) => part && (waitMs === 0 || part.finishedAt <= entry.deadline)
+    if (onTime(result)) return joinBlocks([...(carried || []), result.context])
+    const start = onTime(entry.start) ? entry.start.text : ""
+    const recall = onTime(entry.recall) ? entry.recall.text : ""
+    if (!start) {
       entry.result.then(({ startContext }) => {
         if (!startContext || entry.signal.aborted) return
         carryover.set(entry.sessionID, [startContext])
       })
     }
-    return joinBlocks([...(carried || []), onTime && result.context])
+    return joinBlocks([...(carried || []), start, recall])
   }
 
   function interrupt(sessionID) {

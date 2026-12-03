@@ -38,12 +38,14 @@ export async function startV2Plugin(ctx, { pluginRoot }) {
   const recall = createV2Recall({
     ctx,
     config,
-    async prepare(event, { deadline, signal }) {
+    async prepare(event, { deadline, signal, publishStart, publishRecall }) {
       const outcome = {}
       const payload = await payloadFor(event.sessionID, {
         messageID: event.messageID,
         prompt: event.prompt?.text,
         deferredPrompt: true,
+        publishStart,
+        publishRecall,
         createCompressor: compressor && (() => compressor.forSession(event.sessionID, { deadline, signal })),
         digestCachePath: compressor?.cachePath(event.sessionID),
       })

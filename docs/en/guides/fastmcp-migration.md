@@ -5,13 +5,15 @@ The MCP endpoint uses independent Python FastMCP in the OpenViking process at
 services under the same account, user, role and actor-peer context. There is no
 extra REST proxy hop or second knowledge store.
 
-The deployment baseline is OpenViking `0.5.5+ome.1`, source commit
-`5fab0ce701880e7e7053b307ca788fd36329ee24`. The earlier five-tool REST proxy is a
-prototype, not the migrated implementation.
+The original migration targeted OpenViking `0.5.5+ome.1` at
+`5fab0ce701880e7e7053b307ca788fd36329ee24`. The main-based reconciliation adds
+upstream's session history tool and current retrieval schemas. Follow
+[the downstream release instructions](../../../DEPLOYMENT.md) when building
+the reconciled branch.
 
 ## Preserved contracts
 
-Keep the 27 original tool names, arguments, meaningful failures, media content,
+Keep the current upstream tool names, arguments, meaningful failures, media content,
 structured results and upstream-tool invocation behavior. Preserve API-key and
 OAuth authentication, the existing OAuth store and grants, public issuer and
 protected-resource metadata. Resolve identity before dispatch and reset it after
@@ -136,8 +138,10 @@ node --test \
   examples/opencode-plugin/tests/mcp-config.test.mjs
 ```
 
-The seven HTTP protocol tests in `tests/server/test_mcp_protocols.py` pass
-against the candidate. They exercise modern/legacy discovery, guide access,
+### Initial migration evidence for the v0.5.5 deployment
+
+The seven HTTP protocol tests in `tests/server/test_mcp_protocols.py` exercise
+modern and legacy discovery, guide access,
 parent-app state and identity, token-bound progress, no-token silence and the
 different cancellation behavior described above. The legacy cancellation case
 explicitly verifies that the original work remains running until released.

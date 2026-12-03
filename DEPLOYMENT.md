@@ -17,8 +17,13 @@ Build from a clean archive of the release tag. OpenViking's SCM tag parser only
 accepts numeric upstream tags, so set the fork package version explicitly:
 
 ```bash
+fork_version=0.5.7+ome.1
 SETUPTOOLS_SCM_PRETEND_VERSION="$fork_version" uv build --wheel
 ```
+
+Build the reconciled branch's native libraries from the selected source.
+`scripts/build_fastmcp_candidate.py` and `scripts/deploy_fastmcp_candidate.py`
+reproduce the historical v0.5.5 migration and carry that release's fixed paths.
 
 Release only a commit that is on `origin/ome/deploy` and carries a pushed
 `ome-<version>` tag. A wheel built from any other branch is a candidate for

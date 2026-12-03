@@ -59,8 +59,12 @@ export async function promptSubmit(ctx) {
     let profileStale = Boolean(state.profileStale)
       || (compaction !== undefined && compaction !== state.profileCompaction);
     const cachedRecall = state.promptHash === promptHash ? state.recallBlock : "";
+    if (cachedRecall) ctx.payload.publishRecall?.(cachedRecall);
     const recallPromise = ctx.payload.deferredPrompt && !cachedRecall
-      ? fetchRecall(ctx, prompt, now)
+      ? fetchRecall(ctx, prompt, now).then((recall) => {
+        ctx.payload.publishRecall?.(recall.block);
+        return recall;
+      })
       : null;
     if (profileStale || (firstPrompt && !profileInjected)) {
       const profile = await profileBlock(ctx);
@@ -77,11 +81,12 @@ export async function promptSubmit(ctx) {
       if (archive) parts.push(contextBlock("session-start", archive));
     }
 
-    const recallBlock = cachedRecall || (await (recallPromise ?? fetchRecall(ctx, prompt, now))).block || null;
     const delivered = deliverPointer(ctx, state);
     if (ctx.payload.deferredPrompt) {
       ctx.outcome.startContext = [...parts, delivered.pointer].filter(Boolean).join("\n\n");
+      ctx.payload.publishStart?.(ctx.outcome.startContext);
     }
+    const recallBlock = cachedRecall || (await (recallPromise ?? fetchRecall(ctx, prompt, now))).block || null;
     if (recallBlock) parts.push(recallBlock);
     if (delivered.pointer) parts.push(delivered.pointer);
     ctx.signal?.throwIfAborted();
