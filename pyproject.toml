@@ -93,6 +93,8 @@ dependencies = [
     "lark-oapi>=1.5.3",
     "mcp>=2.3,<3",
     "fastmcp==4.2.1",
+    # Earlier releases could stop SSE streams in a later in-process ASGI server.
+    "sse-starlette>=3.5.0,<4",
     "pathspec>=1.1.1",
     "grep-ast==0.9.0",
     "tree-sitter-language-pack==1.13.3",

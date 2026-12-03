@@ -24,6 +24,10 @@ independent of MCP request lifetimes. Both legacy `initialize` clients and the
 2026-07-28 discovery protocol must work. A modern protocol header must not be sent
 with a legacy initialize request.
 
+Use sse-starlette 3.5 or newer so stopping one in-process Uvicorn server
+does not cancel streams served by a later server. See
+[sse-starlette v3.5.0](https://github.com/sysid/sse-starlette/releases/tag/v3.5.0).
+
 SDK 2 uses `httpx2` for its HTTP transport and OAuth client. OpenViking's REST
 clients can continue using `httpx`. The packages coexist, but objects passed into
 the SDK must come from the HTTP library the SDK actually uses.
