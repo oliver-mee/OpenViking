@@ -68,6 +68,7 @@ async def test_unexpected_errors_are_redacted_on_wire_and_in_logs(tool, monkeypa
         "health": {},
     }[tool]
     caplog.set_level(logging.ERROR, logger=endpoint.logger.name)
+    monkeypatch.setattr(endpoint.logger, "handlers", [*endpoint.logger.handlers, caplog.handler])
 
     result = await call_tool(endpoint.mcp, tool, arguments)
     wire = _dump(result)

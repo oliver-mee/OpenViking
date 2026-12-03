@@ -3036,6 +3036,7 @@ _session_history_schema = next(
 _session_history_schema["required"] = ["action"]
 for _property in _session_history_schema["properties"].values():
     _property.pop("title", None)
+    _property.pop("default", None)
 
 
 # ---------------------------------------------------------------------------
@@ -3062,13 +3063,19 @@ class _ResourceToolsProvider(Provider):
         self.transform = ResourcesAsTools(server)
 
     async def _list_tools(self):
-        return await self.transform.list_tools(())
+        tools = await self.transform.list_tools(())
+        for tool in tools:
+            tool.parameters = _portable_schema(tool.parameters)
+        return tools
 
     async def _get_tool(self, name, version=None):
         async def missing(_name, *, version=None):
             return None
 
-        return await self.transform.get_tool(name, missing, version=version)
+        tool = await self.transform.get_tool(name, missing, version=version)
+        if tool is not None:
+            tool.parameters = _portable_schema(tool.parameters)
+        return tool
 
 
 mcp.add_provider(SkillsDirectoryProvider(_SKILLS_ROOT))

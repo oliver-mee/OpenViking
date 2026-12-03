@@ -9,7 +9,7 @@ The model-context hook waits up to `plugin.opencode.recallWaitMs` from that
 point (default 5000 ms). Context selected for a turn is replayed from host
 storage. Set `recallLedger: false` to keep replay in memory for this process.
 
-The OpenViking picker provides Status, Doctor, Recall and a current-session
+The OpenViking picker provides Doctor, saved Recall and a current-session
 Commit. Commit reports server acceptance. Extraction can complete
 asynchronously. Enable `skillExperience` to add scoped experience hints after a
 successful native skill load. Set `recallRewrite: "client"` and
@@ -35,7 +35,7 @@ User guide: [OpenCode](../../docs/en/agent-integrations/10-opencode.md). Shared 
 - Blocks local `read`, `glob` and `grep` calls on `viking://` URIs and points the agent to `openviking_read`, `openviking_glob` or `openviking_search`. A `bash` command that contains a `viking://` URI still runs, with a notice appended to its output.
 - When the model calls the bundled server's `openviking_session_history` without a `session`, the plugin fills in the calling session's OpenViking id (`oc-<id>`). In hook-only mode the session-history note tells the model to pass `session="oc-<id>"` explicitly.
 - OpenCode v2 has no plugin toast API: non-fatal notices go to `openviking-memory.log`.
-- Ships the `openviking-memory`, `openviking-skills`, `ov-experience-memory`, `openviking-rule-search` and `ov-memory-doctor` skills, added to OpenCode's skill paths together with the MCP server and left out in hook-only mode.
+- Uses the companion pack for shared OpenViking skills. The Git package retains the standalone Doctor script.
 
 ## Files
 

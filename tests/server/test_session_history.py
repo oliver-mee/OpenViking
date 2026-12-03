@@ -856,7 +856,8 @@ async def test_rest_route_answers_exactly_as_the_mcp_tool(stored, app, client, a
 
     app.dependency_overrides[get_session_request_context] = lambda: CTX
     result = await call_fastmcp_tool(mcp_endpoint.mcp, "session_history", arguments)
-    mcp_text = (result[0] if isinstance(result, tuple) else result)[0].text
+    assert not result.is_error
+    mcp_text = result.content[0].text
     resp = await client.post("/api/v1/sessions/history", json=arguments)
     assert resp.status_code == 200, resp.text
     assert resp.json()["result"]["text"] == mcp_text

@@ -356,7 +356,8 @@ async def test_health_returns_unhealthy_when_no_service(monkeypatch):
         lambda: (_ for _ in ()).throw(RuntimeError("not initialized")),
     )
     result = await health()
-    assert result == "OpenViking is unhealthy: not initialized"
+    assert result.startswith("OpenViking is unhealthy: INTERNAL:")
+    assert "Reference:" in result and "not initialized" not in result
 
 
 # ---------------------------------------------------------------------------
@@ -2741,7 +2742,7 @@ async def test_tree_include_abstract_skips_not_ready_placeholders(service):
 
 
 async def test_privacy_upsert_description_is_a_label_shown_by_the_tree(service):
-    from fastmcp.exceptions import ToolError
+    from fastmcp.exceptions import ValidationError as ToolValidationError
 
     privacy = service.privacy_configs
     tools = {tool.name: tool for tool in await list_fastmcp_tools(mcp_endpoint.mcp)}
@@ -2789,7 +2790,7 @@ async def test_privacy_upsert_description_is_a_label_shown_by_the_tree(service):
     assert "description" not in targets["plain"]
 
     assert tools_schema_max_length() == 500
-    with pytest.raises(ToolError):
+    with pytest.raises(ToolValidationError):
         await call_fastmcp_tool(
             mcp_endpoint.mcp,
             "privacy_upsert",

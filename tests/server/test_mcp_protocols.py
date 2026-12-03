@@ -100,7 +100,7 @@ async def protocol_server(app):
         uvicorn.Config(
             traced,
             lifespan="off",  # service fixture already owns storage; enter MCP lifespan explicitly.
-            log_level="critical",
+            log_level="error",
             timeout_graceful_shutdown=3,
         )
     )
