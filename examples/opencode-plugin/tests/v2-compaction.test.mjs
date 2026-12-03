@@ -1,12 +1,12 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { createServer } from "node:http"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { createV2Compaction } from "../lib/v2-compaction.mjs"
-import { createMemorySessionManager } from "../lib/memory-session.mjs"
+import { scrubOpenVikingEnv } from "../../memory-plugin-shared/testing/support.mjs"
 import { deriveHarnessSessionId } from "../lib/shared/session-model.mjs"
 import { startV2Plugin } from "../lib/v2-plugin.mjs"
 
@@ -152,6 +152,19 @@ test("production hook captures below-threshold tool history before commit, then 
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
   const cfg = { ...config, takeoverOverviewPollMs: 100, takeoverOverviewPollMax: 10,
     endpoint: `http://127.0.0.1:${server.address().port}` }
+  const restore = scrubOpenVikingEnv()
+  const ovcli = join(directory, "ovcli.conf")
+  await writeFile(ovcli, JSON.stringify({
+    url: cfg.endpoint, account: cfg.account, user: cfg.user,
+    plugin: { ...cfg, mcpEnabled: false, repoContext: false, dataDir: join(directory, "plugin") },
+  }))
+  Object.assign(process.env, {
+    HOME: directory,
+    OPENVIKING_CLI_CONFIG_FILE: ovcli,
+    OPENVIKING_CONFIG_FILE: join(directory, "ov.conf"),
+    OPENVIKING_HOOK_STATE_DIR: join(directory, "hook-state"),
+    OPENVIKING_PENDING_DIR: join(directory, "pending"),
+  })
   const storage = new Map()
   const transcript = [{ id: "user-1", type: "user", text: "Please preserve the deployment decision and successful tool output." },
     { id: "assistant-1", type: "assistant", content: [{ type: "text", text: "The deployment uses a local fixture." },
@@ -161,13 +174,9 @@ test("production hook captures below-threshold tool history before commit, then 
     for (const restart of [false, true]) {
       if (restart) transcript.push({ id: "user-2", type: "user", text: "Preserve this new request after restarting the host." })
       const hooks = {}
-      const manager = createMemorySessionManager({ config: cfg, pluginRoot: directory })
-      await manager.init({ deferNetwork: true })
       const ctx = { ...host, storage: { get: async (key) => storage.get(key), set: async (key, value) => storage.set(key, value) },
         session: { ...host.session, context: async () => transcript, hook: async (name, fn) => { hooks[name] = fn } } }
-      const cleanup = await startV2Plugin(ctx, { config: cfg, sessionManager: manager,
-        ready: Promise.resolve(), repoContext: { getRepoSystemPrompt: () => null },
-        recall: {}, sessionInject: {} }, { pluginRoot: fileURLToPath(new URL("..", import.meta.url)) })
+      const cleanup = await startV2Plugin(ctx, { pluginRoot: fileURLToPath(new URL("..", import.meta.url)) })
       const target = event()
       await hooks.compaction(target)
       assert.match(target.system.at(-1).text, /Captured decision/)
@@ -184,7 +193,6 @@ test("production hook captures below-threshold tool history before commit, then 
         assert.equal(repeat.system.length, 1, "no new captured content means native-only compaction")
       }
       await cleanup()
-      await manager.waitForBackground()
     }
     assert.equal(batchCount, 2, "restart uploads only the newly appended host message")
     const batches = requests.filter((r) => r.path.endsWith("/messages/batch"))
@@ -193,6 +201,7 @@ test("production hook captures below-threshold tool history before commit, then 
     assert.equal(archiveCount, 2)
     assert.deepEqual(transcript.slice(0, original.length), original, "host source transcript is retained")
   } finally {
+    restore()
     server.closeAllConnections()
     await new Promise((resolve) => server.close(resolve))
     await rm(directory, { recursive: true, force: true })

@@ -1,12 +1,13 @@
 {
   "schemaVersion": 1,
   "id": "openviking-memory",
-  "version": "0.5.35-ome.2",
+  "version": "1.0.0-ome.1",
   "clients": [
     "zcode"
   ],
   "capabilities": [
     "hooks",
-    "mcp"
+    "mcp",
+    "skills"
   ]
 }

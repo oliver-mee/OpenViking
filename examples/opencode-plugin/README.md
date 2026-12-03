@@ -1,64 +1,78 @@
 # OpenViking OpenCode Plugin
 
+The downstream package uses the Toolkit core companion pack for shared
+OpenViking skills. See [DEPLOYMENT.md](../../DEPLOYMENT.md) for this fork's
+native directory and Git install commands.
+
+The OpenCode v2 prompt hook starts recall when the user submits a message.
+The model-context hook waits up to `plugin.opencode.recallWaitMs` from that
+point (default 5000 ms). Context selected for a turn is replayed from host
+storage. Set `recallLedger: false` to keep replay in memory for this process.
+
+The OpenViking picker provides Doctor, saved Recall and a current-session
+Commit. Commit reports server acceptance. Extraction can complete
+asynchronously. Enable `skillExperience` to add scoped experience hints after a
+successful native skill load. Set `recallRewrite: "client"` and
+`recallCompressModel: "provider/model"` for native compression. Set
+`takeoverEnabled` to include a completed archive reference during native
+compaction. Each option belongs under `plugin.opencode`.
+
 > **Working memory is now opt-in.** Update installed plugins separately from the OV server, then restart the host. Existing explicit settings still take precedence. See the [default-off upgrade guide](../../docs/en/guides/working-memory-default-off.md) for native history, re-enabling WM, and old-conversation handoffs.
 
-A unified OpenCode plugin for OpenViking repository retrieval and long-term memory.
+A unified OpenCode plugin for OpenViking repository retrieval and persistent context. It runs the same capture, recall and commit flow as the other OpenViking plugins, in-process through OpenCode's plugin hooks, and registers OpenViking's standard stdio MCP proxy for model tools. Agents do not need to run `ov` shell commands.
 
-> **Requires an OpenViking server with `viking://~` home-alias support.** Recall targets the
-> caller's own context space through `viking://~/memories` and `viking://~/skills`; the uid-less
-> `viking://user/memories` shorthand is rejected by newer servers.
+User guide: [OpenCode](../../docs/en/agent-integrations/10-opencode.md). Shared behaviour (capture and commits, recall, session-start context, offline retries, subagents, compaction) and every setting: [capability reference](../../docs/en/agent-integrations/16-capability-reference.md) and [client configuration](../../docs/en/configuration/02-client.md).
 
-This is the only OpenCode plugin example maintained in this repository. It supersedes the former split examples for indexed repository prompt injection and long-term memory.
+> **Requires an OpenViking server with `viking://~` home-alias support.** Recall targets the caller's own context space through `viking://~/memories` and `viking://~/skills`; the uid-less `viking://user/memories` shorthand is rejected by newer servers.
 
-The plugin uses OpenCode hooks for lifecycle behavior and registers OpenViking's standard stdio MCP proxy for model tools. Agents do not need to run `ov` shell commands.
+## What is specific to OpenCode
 
-## What It Does
-
-- Injects indexed `viking://resources/` repositories into the system prompt.
-- On the first message of each session, injects your profile, memory indexes, and an `<available-skills>` catalog of your own and account-shared OpenViking skills.
-- Exposes the same OpenViking MCP tools used by the Claude Code and Codex memory plugins.
-- Maps each OpenCode session to an OpenViking session.
-- Captures user and assistant text messages into OpenViking.
-- On OpenCode v2, reads the structured session context at execution boundaries so tool calls and results are captured too.
-- Commits sessions at lifecycle boundaries for memory extraction.
-- Automatically recalls relevant memories and injects them as hidden synthetic context for the current user message.
-- Uses shared OpenViking guidance from the companion Toolkit core pack. This downstream bundle owns MCP and lifecycle behavior, not duplicate shared skill definitions.
-- Blocks accidental local filesystem reads of `viking://` URIs and points the agent back to `openviking_read`, `openviking_glob`, or `openviking_search`. Shell commands that carry a `viking://` URI still run, with a notice appended to their output.
+- Injects indexed `viking://resources/` repositories into the system prompt (`repoContext`).
+- The profile, memory indexes and `<available-skills>` catalog are injected with the first message of each session, and again with the next message after OpenCode compacts the session.
+- On OpenCode v2, reads the structured session context at execution boundaries, so tool calls and results are captured too. New messages are captured after every execution (succeeded, failed, or interrupted) and before compaction; the session is committed at compaction and at session deletion.
+- Subagent sessions are captured as `oc-<parent>__subagent-<child>`.
+- Each plugin instance handles only the sessions of its own location; the capture cursor is kept under `~/.openviking/hook-state/opencode/`, so a reloaded instance does not resend earlier turns.
+- Blocks local `read`, `glob` and `grep` calls on `viking://` URIs and points the agent to `openviking_read`, `openviking_glob` or `openviking_search`. A `bash` command that contains a `viking://` URI still runs, with a notice appended to its output.
+- When the model calls the bundled server's `openviking_session_history` without a `session`, the plugin fills in the calling session's OpenViking id (`oc-<id>`). In hook-only mode the session-history note tells the model to pass `session="oc-<id>"` explicitly.
+- OpenCode v2 has no plugin toast API: non-fatal notices go to `openviking-memory.log`.
+- Uses the companion pack for shared OpenViking skills. The Git package retains the standalone Doctor script.
 
 ## Files
 
 ```text
 examples/opencode-plugin/
 ├── index.mjs
+├── host.mjs
 ├── package.json
 ├── README.md
 ├── INSTALL-ZH.md
 ├── lib/
 │   ├── config.mjs
 │   ├── mcp-config.mjs
-│   ├── runtime.mjs
 │   ├── repo-context.mjs
-│   ├── memory-session.mjs
-│   ├── memory-recall.mjs
-│   ├── session-inject.mjs
-│   ├── viking-uri-guard.mjs
+│   ├── v2-plugin.mjs
 │   └── utils.mjs
 ├── servers/
 │   └── mcp-proxy.mjs
-├── skills/              # delivery ownership note; shared skills come from Toolkit
+├── scripts/
+│   ├── setup.mjs
+│   └── ov-memory-doctor.mjs
+├── skills/              # generated by memory-plugin-shared/sync.mjs
 ├── tests/
 └── wrappers/
     └── openviking.js
 ```
 
+`lib/shared/` (the shared library, including the flow) is generated by `node examples/memory-plugin-shared/sync.mjs` and is not in git.
+
 ## Requirements
 
-- OpenCode 1.15.7+ or OpenCode 2.0.15+
+- OpenCode 2.0.15+
 - OpenViking HTTP server
 - Node.js 18+
 - An OpenViking API key if your server requires authentication
 
-The same package serves both plugin APIs. OpenCode 1 calls `server()` (or the named `OpenVikingPlugin` export), while OpenCode 2 calls `setup()`. The v2 entrypoint does not import `@opencode/plugin`, so a source install on OpenCode 1 still loads. OpenCode 2 normalizes the installer's `"plugin"` key to `"plugins"`; keep `"plugin"` in shared v1/v2 configuration. On v2, the bundled MCP server uses `codemode: false`, preserving the documented `openviking_*` tool names.
+OpenCode 2 calls `setup()`. OpenCode 1.x is no longer supported: loaded through `server()` (or the named `OpenVikingPlugin` export), the plugin writes one line saying so to its log and does nothing. OpenCode 2 normalizes the installer's `"plugin"` key to `"plugins"`. On v2, the bundled MCP server uses `codemode: false`, preserving the documented `openviking_*` tool names.
 
 Start OpenViking first:
 
@@ -70,23 +84,13 @@ openviking-server --config ~/.openviking/ov.conf
 
 ### One-line Installer (Recommended)
 
-OpenCode shares the unified installer with the other memory plugins. It asks which harnesses to install and for your OpenViking credentials:
+OpenCode shares the unified installer with the other OpenViking plugins. It asks which harnesses to install and for your OpenViking credentials:
 
 ```bash
 curl -fsSL https://openviking.ai/install | bash
 ```
 
 The installer copies the plugin into `~/.config/opencode/plugins/` as a local file plugin, writes the `openviking` MCP server entry into `~/.config/opencode/opencode.json`, and configures `~/.openviking/ovcli.conf`.
-
-### Git Package (`ome/deploy`, OpenCode V2)
-
-For the downstream fork, use OpenCode's native package installer:
-
-```bash
-opencode plugin add 'github:oliver-mee/OpenViking#ome/deploy::path:examples/opencode-plugin'
-```
-
-Use `opencode plugin update` to pull new versions. Keep your existing `~/.openviking/ovcli.conf`. If switching from a local install, move the old `plugins/openviking/` directory and any `plugins/openviking.js` wrapper out of the OpenCode plugin discovery directory so only the Git package loads.
 
 ### Published Package
 
@@ -117,7 +121,7 @@ cp -r examples/opencode-plugin/lib ~/.config/opencode/plugins/openviking/
 cp -r examples/opencode-plugin/servers ~/.config/opencode/plugins/openviking/
 ```
 
-`sync.mjs` generates `lib/shared/`, which the plugin and its MCP proxy import. The downstream `ome/deploy` branch tracks those files for Git installs. Regenerate them before committing changes to shared code or to the plugin's shared imports.
+`sync.mjs` generates `lib/shared/`, the shared modules the plugin and its MCP proxy import. That directory is not in git, so run it before copying, and again after every `git pull`.
 
 This creates a stable OpenCode plugin layout:
 
@@ -126,6 +130,7 @@ This creates a stable OpenCode plugin layout:
 ├── openviking.js
 └── openviking/
     ├── index.mjs
+    ├── host.mjs
     ├── package.json
     ├── lib/
     └── servers/
@@ -137,78 +142,42 @@ The top-level `openviking.js` is only a wrapper:
 export { OpenVikingPlugin, default } from "./openviking/index.mjs"
 ```
 
-This wrapper is only for source installs with the directory layout shown above. npm package installs load `index.mjs` directly through `package.json`.
-Use the `.js` wrapper for source installs; OpenCode's local plugin scanner discovers JavaScript/TypeScript plugin files.
+This wrapper is only for source installs with the directory layout shown above. npm package installs load `index.mjs` directly through `package.json`. Use the `.js` wrapper for source installs; OpenCode's local plugin scanner discovers JavaScript/TypeScript plugin files.
 
 ## Configuration
 
-Behaviour knobs live in `~/.openviking/ovcli.conf` beside the connection fields, in the shared `plugin` section or in the `plugin.opencode` override:
+Settings live in `~/.openviking/ovcli.conf` beside the connection fields, in the shared `plugin` section or in the `plugin.opencode` override. Keys in `plugin` apply to every harness; keys in `plugin.opencode` apply to this one and override them. Resolution order, peers, recall isolation and every shared setting are described in [client configuration](../../docs/en/configuration/02-client.md); every knob is declared in [`examples/agent-hook-plugin/lib/config-schema.mjs`](../agent-hook-plugin/lib/config-schema.mjs).
 
 ```json
 {
   "url": "http://127.0.0.1:1933",
   "api_key": "your-api-key-here",
   "plugin": {
-    "recallLimit": 6,
     "opencode": {
       "enabled": true,
       "mcpEnabled": true,
       "timeoutMs": 30000,
       "repoContext": true,
-      "repoContextCacheTtlMs": 60000,
-      "autoRecall": true,
-      "scoreThreshold": 0.35,
-      "recallMaxContentChars": 500,
-      "recallPreferAbstract": true,
-      "recallTokenBudget": 2000,
-      "minQueryLength": 3,
-      "commitTokenThreshold": 20000,
-      "profileTokenBudget": 10000,
-      "skillCatalog": true,
-      "skillCatalogTokenBudget": 1200,
-      "resumeContextBudget": 32000
+      "repoContextCacheTtlMs": 60000
     }
   }
 }
 ```
 
-Keys in `plugin` apply to every harness; keys in `plugin.opencode` apply to this one and override them. Resolution is `OPENVIKING_*` environment variables → the workspace's `.openviking/config.json`, `.openviking/config.local.json` and machine registry entry → `plugin.opencode` → `plugin` → built-in defaults. Every knob, with its type, default, range, environment variable and accepted older spellings, is declared in [`examples/memory-plugin-shared/lib/config-schema.mjs`](../memory-plugin-shared/lib/config-schema.mjs).
+Settings specific to this plugin:
 
-`recallLimit` is a legacy quota-scaling input, not a final result cap.
-Explicit values from 1 through 5 produce an effective total quota of 6 because
-each coding category keeps one retrieval slot. Use Context `quotas` directly
-when exact category ceilings are required.
-
-On OpenCode v2 the plugin does not hold the send while it fetches. The `prompt` hook only starts the session-start and recall fetches, so your message appears at once; the model call waits for them for up to `recallWaitMs` after the send (default `5000`, `OPENVIKING_RECALL_WAIT_MS`). Recall that arrives later is skipped for that turn, and late session-start context goes out with your next message instead. What was injected into each message is kept per session in OpenCode's plugin storage and sent again unchanged on every later request, so the provider's prompt cache keeps matching; `recallLedger: false` keeps it in memory only, for the life of the server.
-
-`profileTokenBudget` covers the profile and memory indexes in the session-start block. The `<available-skills>` catalog comes from one `GET /api/v1/skills` and has its own budget, `skillCatalogTokenBudget` (default `1200`, `OPENVIKING_SKILL_CATALOG_TOKEN_BUDGET`). Your own skills are listed first, then the ones shared under `viking://agent/skills`, leaving out a shared skill that has the same name as one of yours; each description is cut to about 40 tokens. When the descriptions do not fit, the catalog lists names only (with a `... +N more` tail if even the names do not all fit), and when not even one name fits, a one-line count. The agent reads a skill's `SKILL.md` with `openviking_read` before following it. `skillCatalog: false` (`OPENVIKING_SKILL_CATALOG=0`) or a budget of `0` turns the catalog off; with no skills, or on a server without `GET /api/v1/skills`, it is left out.
-
-API keys are resolved from environment variables or `~/.openviking/ovcli.conf` and sent as `Authorization: Bearer ...` by both hooks and the MCP proxy. Recall goes through the server-side context face (`POST /api/v1/search/search` with `mode="context"`), falling back to the deprecated `/api/v1/search/recall` on older deployments. `account` and `user` are trusted-mode identity
-headers sent as `X-OpenViking-Account` and `X-OpenViking-User`; an `api_key`
-server reads both out of the key, so the plugin withholds them there.
-By default the plugin derives a peer from the git identity of the project directory: the normalized `origin` URL, else the repository root path. Outside a git repository no peer is sent at all, and what is remembered there goes to the user-level space `viking://user/<you>/memories`. `git@github.com:volcengine/OpenViking.git` becomes `github.com-volcengine-openviking`; the path fallback keeps the older naming rule where every non-letter-or-digit character becomes `-`, so `/Users/x/Dev/OpenViking` becomes `-Users-x-Dev-OpenViking`. One repository therefore keeps one peer across subdirectories, worktrees, clones and machines, while a fork's different origin keeps it separate. Derivation reads `.git` directly, so no `git` binary is needed. The plugin reads the workspace's `.openviking/config.json`, so a `peer.id` or `peer.source` written there applies. Data-plane memory/resource requests send the effective peer as `X-OpenViking-Actor-Peer`; captured session messages store it as body `peer_id`. Configure `peerId` in the `plugin` section or `OPENVIKING_PEER_ID` to override the derived peer, or set `workspacePeer` to `false` / `OPENVIKING_WORKSPACE_PEER=0` to send no peer at all. Memories written under the older directory-derived peer stay reachable: the default broad recall sweeps every peer under the user, and `recallPeerScope="actor"` asks that previous peer separately.
-
-Recall defaults to the broad mode: global memory, the current workspace, and
-other workspace memories can all be recalled, with other workspaces penalized
-and rendered later. Set `recallPeerScope="actor"` or
-`OPENVIKING_RECALL_PEER_SCOPE=actor` for the isolation mode, which only sees
-global memory plus the current workspace. In deployments where one bot serves
-multiple real people, such as zouk, vikingbot, or AstrBot, use the isolation mode
-with an explicit actor peer so one person's memories are not recalled into
-another person's session.
-
-`OPENVIKING_API_KEY`, `OPENVIKING_ACCOUNT`, `OPENVIKING_USER`,
-and `OPENVIKING_PEER_ID` take precedence over `ovcli.conf`. Below the
-environment, the `plugin` section's `peerId` takes precedence over
-`ovcli.conf`'s `actor_peer_id`: a peer written for this harness is the more
-specific answer, and this is the order every memory plugin follows.
+| Key | Meaning |
+|---|---|
+| `mcpEnabled` | Register the bundled `openviking` MCP server (default `true`). See hook-only mode below. |
+| `repoContext` | Inject indexed `viking://resources/` repositories into the system prompt. |
+| `repoContextCacheTtlMs` | How long the repository list is cached. |
+| `dataDir` | Directory for runtime files (default `~/.config/opencode/openviking/`). |
 
 `OPENVIKING_CLI_CONFIG_FILE` points the plugin at an `ovcli.conf` somewhere other than `~/.openviking/ovcli.conf`.
 
 ### Hook-only mode
 
-When OpenViking is already exposed through another MCP server, retain the lifecycle hooks while
-skipping this plugin's bundled MCP registration:
+When OpenViking is already exposed through another MCP server, retain the lifecycle hooks while skipping this plugin's bundled MCP registration:
 
 ```json
 {
@@ -218,85 +187,13 @@ skipping this plugin's bundled MCP registration:
 }
 ```
 
-This leaves repository context, automatic recall, message capture, and lifecycle commits enabled.
-It does not add or overwrite OpenCode's `mcp.openviking` entry.
-
-OpenCode's local `read`, `glob`, and `grep` tools cannot read `viking://` URIs.
-When the agent accidentally tries that, the plugin blocks the filesystem tool
-call and points it to the OpenViking MCP tools. A `bash` command that contains a
-`viking://` URI is not blocked, because the URI is often data (an `ov` argument,
-an HTTP payload); the command runs and the plugin appends a notice naming the
-MCP tools to its output.
-
-OpenCode v2 has no plugin toast API. Service availability and other non-fatal notices are written to `openviking-memory.log`. The plugin captures the transcript before compaction discards it, checks the commit threshold after every execution (succeeded, failed, or interrupted), and forces a commit after completed compaction and session deletion. Cleanup commits every session with new messages since its last commit. Each plugin instance handles only the sessions of its own location, and keeps its capture cursor in OpenCode plugin storage so a reloaded instance does not resend earlier turns.
-
-### Optional skill experience hints (OpenCode v2)
-
-Set `plugin.opencode.skillExperience` to `true` or set
-`OPENVIKING_SKILL_EXPERIENCE=true` to append relevant experiences to successful
-`skill` loads and reads that include the beginning of a `skills/.../SKILL.md`
-file. A hint is attempted once per skill and session. The plugin keeps the
-original tool result and adds a separately labelled text block.
-
-Hints come from the authenticated user's OpenViking Experience memories and
-use `skillExperienceLimit` up to the OpenCode ceiling of three results per skill,
-with a short request budget. Empty or failed lookups do not consume the session's
-hint token budget. If lookup
-fails, the original skill is still available. Receiving a hint does not
-establish that the model used it.
-
-### Optional recall compression (OpenCode v2)
-
-Set `plugin.opencode.recallCompress` to `"client"` and
-`plugin.opencode.recallCompressModel` to an explicit OpenCode
-`"provider/model"` to shorten retrieved memories before they go into the
-prompt. Set `"off"` to keep raw recall, the default. Existing server-compressed
-recall takes precedence.
-
-The plugin uses OpenCode's separate stateless generation API with the selected
-provider. That provider receives the query and retrieved fragments. Failed or
-timed out compression falls back to raw recall, with limits on wait, input,
-and accepted digest length. The API does not expose a provider-side output
-limit or report usage. The original chat transcript is unaffected.
-
-### Optional OpenViking reference for compaction (OpenCode v2)
-
-Set `plugin.opencode.takeoverEnabled` to `true` to let OpenViking supplement
-OpenCode's normal compaction. When the host asks for a summary, the plugin
-captures eligible messages from that session, commits them, and waits briefly
-for a completed OpenViking archive. It may add a bounded excerpt from the
-archive overview to the host's summary prompt. OpenCode still writes the
-summary using its own transcript and tools.
-
-Use capture-enabled sessions on a server that reports completed archives.
-Excluded sessions, incomplete archives, errors, and timeouts leave the native
-summary request unchanged. This option is off by default. It can cause an
-OpenViking commit earlier than usual, with the server's configured extraction
-and provider usage, even if no completed overview is ready in time.
+This leaves repository context, automatic recall, message capture, and lifecycle commits enabled. It does not add or overwrite OpenCode's `mcp.openviking` entry.
 
 ## MCP Tools
 
-OpenCode sees the OpenViking MCP server as `openviking`, so tool names are namespaced with `openviking_`.
+OpenCode sees the OpenViking MCP server as `openviking`, so tool names are namespaced with `openviking_` (`openviking_search`, `openviking_read`, `openviking_grep`, `openviking_add_resource`, ...). The proxy forwards the server's real `tools/list` response; the plugin does not maintain a separate native tool list.
 
-- `openviking_search`: deep semantic retrieval across memories, resources, and skills; use `mode="context"` for balanced, injection-ready context.
-- `openviking_rule_search`: pass `task_context` to check compiled Rules before a constrained action or response. Requires a server advertising `rule_search`; returns complete Rules with their conditions and exceptions.
-- `openviking_find`: fast semantic retrieval.
-- `openviking_remember`: store important facts or decisions for memory extraction.
-- `openviking_read`: read one or more `viking://` files.
-- `openviking_download`: get a one-time URL for fetching a file's original bytes with `curl`.
-- `openviking_list`: list a `viking://` directory.
-- `openviking_tree`: show a `viking://` directory tree.
-- `openviking_grep`: exact text or regex search.
-- `openviking_glob`: glob file matching.
-- `openviking_write`: create, overwrite, or append to a `viking://` file.
-- `openviking_edit`: exact string replacement in a `viking://` file.
-- `openviking_add_resource`: add a URL, local file, sitemap, or feed.
-- `openviking_add_skill`: create or replace a skill from its full `SKILL.md` text (`data`), or install one from a Git URL or a local `SKILL.md`, skill directory, or `.zip` (`path`); `target_uri="viking://agent/skills"` shares it with the account.
-- `openviking_forget`: delete a `viking://` URI after explicit user confirmation.
-- `openviking_list_watches` / `openviking_cancel_watch`: inspect or cancel resource watches.
-- `openviking_health`: check OpenViking server health.
-
-The proxy forwards the server's real `tools/list` response; the plugin does not maintain a separate native tool list.
+`openviking_add_resource` accepts a remote `http(s)` URL, a local file path (uploaded through `/api/v1/resources/temp_upload`) or a `file://` URL. Relative paths are resolved against the current OpenCode project directory. Local directories are not uploaded; passing one returns an error.
 
 ## Runtime Files
 
@@ -307,77 +204,25 @@ The plugin writes runtime files to `~/.config/opencode/openviking/` by default:
 
 Set `dataDir` in `plugin.opencode` to override this directory.
 
-## Automated npm releases
+## Diagnostics
 
-Changes merged into upstream `main` under `examples/opencode-plugin/` trigger
-`.github/workflows/plugin-npm-release.yml`. Releases use the same calendar
-version convention as the OpenClaw plugin: `YYYY.M.D`, then `YYYY.M.D-N` for
-subsequent releases on that date (Asia/Shanghai). No manual source version bump
-is required. The workflow changes the version only in the package being published;
-it does not commit generated version changes back to the repository.
+`scripts/ov-memory-doctor.mjs` checks the plugin install, the client configuration, and the server connection, and lists a fix for every problem it finds. For the installer's file plugin:
 
-Releases are serialized. A queued run checks out current `main`, so several quick
-merges may be included in one package. The npm manifest records
-`openvikingSourceCommit`; rerunning a successfully published commit skips publication.
-Registry failures stop the workflow instead of treating an unavailable registry as
-an unused version. Only upstream `main` can publish the official npm `latest` tag.
-Manual dispatch on `main` retries a failed release using the existing npm credentials
-or Trusted Publishing configuration.
-
-## Read-only diagnostics (OpenCode V2)
-
-Run `node scripts/ov-memory-doctor.mjs --json` from the installed plugin directory.
-Use `--offline` to skip server probes. The CLI resolves the same OpenViking configuration
-as the plugin, reads capture metadata without transcript bodies, and reuses the shared
-memory doctor's authenticated HTTP/MCP probes and verdicts. It never repairs configuration,
-replays pending writes, or commits a session. Native plugin/MCP/skill inventories require
-an active OpenCode host; the standalone CLI labels them `unsupported`.
-
-The V2 server registers RPC `openviking.controls` for a native TUI/client consumer:
-
-| Method | Input | Result |
-| --- | --- | --- |
-| `status`, `doctor` | `{ "offline": true }` (optional boolean) | `schemaVersion: 1`, installation, MCP, skills, connection, capture, effective config, findings (`sections`), `text`, `exitCode` |
-| `recall` | `{ "sessionID": "<current OpenCode session>" }` | Stored OpenViking prompt context with source references, where available |
-| `commit` | `{ "sessionID": "<current OpenCode session>" }` | `status`, `traceId` when available, `extraction` |
-
-Read methods return only selected configuration fields and redact credentials. Inventory
-states distinguish disabled, unsupported, missing and failed registration. In particular,
-connected MCP with missing bundled native skills is a diagnostic failure. Capture timestamps
-record local activity and commit acceptance; they do not prove completed extraction.
-
-Commit is an intentional write. The caller must pass its current OpenCode session ID,
-never an OpenViking session ID. The server checks location ownership, respects capture and
-child-session privacy settings, waits for serialized capture, sends current-session messages
-before committing, and refuses to overtake queued capture. `pending_capture` requires normal
-recovery before retrying. Auth/network errors remain failures (`operation_failed` over RPC),
-and HTTP acceptance returns `extraction: "not_verified"`, never completed extraction.
-Automatic lifecycle commits retain their existing retry behavior.
-
-### Terminal companion (OpenCode V2)
-
-The package exports an optional `./tui` part. OpenCode loads it alongside the server
-part in its terminal UI. Headless clients use the server entrypoint without UI imports.
-OpenCode supplies the Solid/OpenTUI runtime.
-
-Select `/ov` from slash completion in the full terminal UI, or search for
-**OpenViking controls** in the command palette. The picker offers **Doctor**
-(Esc cancels a pending check), **View saved recall** (newest first), and
-**Commit current session…** (requires confirmation in that session).
-Diagnostics are not added to chat history.
-
-The recall inspector reads saved prompt metadata or the plugin's replay ledger when
-available. It exposes at most ten recent records, bounded text and source references.
-Stored context can be absent or incomplete and does not prove what reached a model.
-Live pending requests, wait budgets and runtime errors are unavailable here.
-
-To disable just the terminal companion, add the following filter to OpenCode's `cli.json`:
-
-```json
-{ "plugins": ["*", "-openviking.tui"] }
+```bash
+node ~/.config/opencode/plugins/openviking/scripts/ov-memory-doctor.mjs
 ```
 
-The packaged `./tui` entry uses OpenCode's OpenTUI Solid runtime directly. Run
-`pnpm run check:tui` to check the export and `pnpm test` for command/RPC coverage.
-After packaging changes, install the package in a clean OpenCode home and open
-`/ov` → **Doctor** to verify the terminal client can render the dialog.
+Options: `--json`, `--offline`, `--timeout <ms>`, `--no-color`. The `ov-memory-doctor` skill runs the same script from inside a session.
+
+| Issue | What to check |
+|-------|---------------|
+| Plugin does not load | For package installs, confirm `~/.config/opencode/opencode.json` contains `@openviking/opencode-plugin`; for source installs, confirm `~/.config/opencode/plugins/openviking.js` exists |
+| Log says OpenCode 1.x is no longer supported | Upgrade to OpenCode 2 |
+| Load fails with a missing `lib/shared/*.mjs` module | The source copy was made without running `sync.mjs` first. Run `node examples/memory-plugin-shared/sync.mjs` from the repository root and copy `lib/` again |
+| MCP tools call the wrong server | Check `~/.openviking/ovcli.conf`, or set `OPENVIKING_*` env vars / `OPENVIKING_CLI_CONFIG_FILE` to the intended config path |
+
+## Automated npm releases
+
+Changes merged into upstream `main` under `examples/opencode-plugin/` trigger `.github/workflows/plugin-npm-release.yml`. Releases use the same calendar version convention as the OpenClaw plugin: `YYYY.M.D`, then `YYYY.M.D-N` for subsequent releases on that date (Asia/Shanghai). No manual source version bump is required. The workflow changes the version only in the package being published; it does not commit generated version changes back to the repository.
+
+Releases are serialized. A queued run checks out current `main`, so several quick merges may be included in one package. The npm manifest records `openvikingSourceCommit`; rerunning a successfully published commit skips publication. Registry failures stop the workflow instead of treating an unavailable registry as an unused version. Only upstream `main` can publish the official npm `latest` tag. Manual dispatch on `main` retries a failed release using the existing npm credentials or Trusted Publishing configuration.

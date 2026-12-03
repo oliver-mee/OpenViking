@@ -1,4 +1,4 @@
-// GENERATED FROM examples/memory-plugin-shared/lib. DO NOT EDIT.
+// GENERATED FROM examples/agent-hook-plugin/lib. DO NOT EDIT.
 /**
  * Interactive ovcli.conf setup wizard shared by the OpenViking memory plugins.
  *
@@ -48,7 +48,7 @@ export async function runSetupWizard({
   const say = (line = "") => output.write(`${line}\n`);
 
   try {
-    say("OpenViking memory plugin setup");
+    say("OpenViking context plugin setup");
     say(`Config file: ${targetPath}`);
     say("");
     say("Current values:");

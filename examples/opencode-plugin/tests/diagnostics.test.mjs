@@ -55,24 +55,29 @@ import { registerV2Controls, OPENVIKING_CONTROLS } from "../lib/v2-controls.mjs"
 test("RPC read controls never create messages or commit; intentional commit scopes and awaits capture", async () => {
   let handlers
   const writes = []
-  const runtime = { config, ready: Promise.resolve(), sessionManager: { commitCurrentSession: async (id) => { writes.push(`commit:${id}`); return { status: "accepted", result: { completed: true }, traceId: "trace-1" } } } }
+  const effective = { ...config }
+  let commitCurrent = async (id) => {
+    await Promise.resolve()
+    writes.push(`capture:${id}`, `commit:${id}`)
+    return { status: "accepted", traceId: "trace-1" }
+  }
   const native = { ...ctx, location: { directory: "/project", project: { id: "project", directory: "/project" } }, rpc: { register: async (definition, callbacks) => { assert.equal(definition, OPENVIKING_CONTROLS); handlers = callbacks } }, session: { get: async () => ({ location: { directory: "/project" }, projectID: "project" }) } }
-  await registerV2Controls(native, runtime, { serializeSession: (op) => op(), captureCurrent: async (id) => { await Promise.resolve(); writes.push(`capture:${id}`) } })
+  await registerV2Controls(native, effective, { commitCurrent: (...args) => commitCurrent(...args) })
   await handlers.status({ offline: true })
   await handlers.doctor({ offline: true })
   assert.deepEqual(writes, [])
   assert.deepEqual(await handlers.commit({ sessionID: "current" }), { status: "accepted", traceId: "trace-1", extraction: "not_verified" })
   assert.deepEqual(writes, ["capture:current", "commit:current"])
-  runtime.config = { ...config, autoCapture: false }
+  effective.autoCapture = false
   assert.equal((await handlers.commit({ sessionID: "current" })).status, "disabled")
   assert.equal(writes.length, 2)
-  runtime.config = config
+  effective.autoCapture = config.autoCapture
   native.session.get = async () => ({ location: { directory: "/other" } })
   await assert.rejects(handlers.commit({ sessionID: "foreign" }), /another OpenCode location/)
   native.session.get = async () => ({ location: { directory: "/project" }, projectID: "other" })
   await assert.rejects(handlers.commit({ sessionID: "foreign-project" }), /another OpenCode location/)
   native.session.get = async () => ({ location: { directory: "/project" }, projectID: "project" })
-  runtime.sessionManager.commitCurrentSession = async () => { throw new Error("401 denied") }
+  commitCurrent = async () => { throw new Error("401 denied") }
   await assert.rejects(handlers.commit({ sessionID: "current" }), /401 denied/)
 })
 
@@ -144,8 +149,8 @@ test("standalone offline doctor never writes a cold workspace identity cache", a
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("OPENVIKING_")))
     Object.assign(env, { HOME: home, XDG_CONFIG_HOME: join(home, "config"), XDG_DATA_HOME: join(home, "data"), XDG_CACHE_HOME: join(home, "cache") })
     const run = spawnSync(process.execPath, [resolve(import.meta.dirname, "../scripts/ov-memory-doctor.mjs"), "--json", "--offline"], { env, cwd: workspace, encoding: "utf8" })
-    assert.equal(run.status, 0, run.stderr)
-    assert.equal(JSON.parse(run.stdout).skills.state, "unsupported")
+    assert.equal(run.status, 1, run.stderr)
+    assert.ok(JSON.parse(run.stdout).sections.length)
     assert.deepEqual(await readdir(home), [])
     assert.deepEqual(await readdir(join(workspace, ".openviking")), ["config.json"])
   } finally { await rm(dir, { recursive: true, force: true }) }

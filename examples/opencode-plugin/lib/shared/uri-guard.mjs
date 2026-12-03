@@ -1,4 +1,4 @@
-// GENERATED FROM examples/memory-plugin-shared/lib. DO NOT EDIT.
+// GENERATED FROM examples/agent-hook-plugin/lib. DO NOT EDIT.
 import { readFileSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -47,9 +47,16 @@ export function findVikingUri(args = {}, keys = DEFAULT_URI_KEYS, contentKeys = 
   return findVikingUriInValue(args, new Set(contentKeys));
 }
 
+// A privacy reference, {{ov_privacy:<owner>:viking://~/privacy/...#/values/<field>}},
+// names a sealed value and is meant to sit in a command line (`ov privacy run
+// --env TOKEN='{{ov_privacy:...}}' -- ...`). Its viking:// URI is not a path, so
+// the sweep blanks each reference out before it looks; a bare URI in the same
+// string is still found.
+const PRIVACY_REFERENCE_RE = /\{\{ov_privacy:[^\s{}]*\}\}/gi;
+
 export function findVikingUriInValue(value, skipKeys) {
   if (typeof value === "string") {
-    const match = value.match(/\bviking:\/\/[^\s"'`<>)]*/i);
+    const match = value.replace(PRIVACY_REFERENCE_RE, " ").match(/\bviking:\/\/[^\s"'`<>)]*/i);
     return match?.[0] || null;
   }
   if (Array.isArray(value)) {
@@ -82,7 +89,7 @@ export function buildGuardMessage(uri, hint = {}) {
 
 export function buildGuardNotice(uri, hint = {}) {
   const lines = [
-    `[OpenViking memory plugin] URI guard: this shell command contains the viking:// URI ${uri}.`,
+    `[OpenViking context plugin] URI guard: this shell command contains the viking:// URI ${uri}.`,
     "viking:// URIs are OpenViking virtual paths, not local files, so cat, ls, grep and other file commands cannot open them.",
     `If you meant to read or search OpenViking content, use ${hint.tool || "the OpenViking MCP tools"} instead.`,
   ];

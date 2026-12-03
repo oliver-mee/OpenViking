@@ -6,6 +6,8 @@ const COMMIT_MESSAGES = {
   disabled: "Capture is disabled for this session. Nothing was committed.",
   no_activity: "No captured activity for this session. Nothing was committed.",
   pending_capture: "Capture delivery is pending. Resolve it before committing again.",
+  capture_failed: "Capture could not complete. Run Doctor before retrying.",
+  failed: "OpenViking did not accept the commit. Run Doctor for connection details.",
   queued: "Commit queued for retry. Memory extraction has not started.",
   not_found: "The OpenViking session was not found. Nothing was committed.",
   skipped: "Commit skipped. Memory extraction has not started.",

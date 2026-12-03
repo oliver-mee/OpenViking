@@ -3,12 +3,13 @@
 ## Source model
 
 - `main` mirrors `https://github.com/volcengine/OpenViking.git`.
-- `ome/deploy` is based on an upstream stable tag and carries reviewed fixes from
+- `ome/deploy` carries the main-based reconciliation approved on 3 December 2026 and the fixes from
   [PATCHES.md](PATCHES.md). The namespace avoids Codex's marketplace checkout
   treating a bare `deploy` ref as ambiguous with this repository's `deploy/`
   directory.
-- Fix branches target upstream `main`; only reviewed commits are cherry-picked
-  into `ome/deploy`. Never merge `main` or an upstream feature branch into `ome/deploy`.
+- Fix branches target upstream `main`. The reconciliation integration commit
+  keeps the previous deploy history as its first parent and uses the qualified
+  candidate tree. See [PATCHES.md](PATCHES.md) for the base and patch ledger.
 
 ## Release build
 
@@ -16,8 +17,13 @@ Build from a clean archive of the release tag. OpenViking's SCM tag parser only
 accepts numeric upstream tags, so set the fork package version explicitly:
 
 ```bash
-SETUPTOOLS_SCM_PRETEND_VERSION=0.5.5+ome.1 uv build --wheel
+fork_version=0.5.7+ome.1
+SETUPTOOLS_SCM_PRETEND_VERSION="$fork_version" uv build --wheel
 ```
+
+Build the reconciled branch's native libraries from the selected source.
+`scripts/build_fastmcp_candidate.py` and `scripts/deploy_fastmcp_candidate.py`
+reproduce the historical v0.5.5 migration and carry that release's fixed paths.
 
 Release only a commit that is on `origin/ome/deploy` and carries a pushed
 `ome-<version>` tag. A wheel built from any other branch is a candidate for
@@ -33,7 +39,7 @@ Store the wheel, an exact requirements export, checksums and deployment metadata
 under:
 
 ```text
-~/.local/share/openviking/releases/0.5.5+ome.1/
+~/.local/share/openviking/releases/<fork-version>/
 ```
 
 The package requires the `bot` extra and a Linux ARM64 native build. Run the
@@ -66,11 +72,15 @@ ExecStart=%h/.local/bin/openviking-server --with-bot
 ## Client plugins
 
 - Claude Code and Codex use the `openviking` marketplace from `oliver-mee/OpenViking` ref
-  `ome/deploy`, so the plugin source and server source share the release tag.
-- OpenCode uses the documented source-install layout at
-  `~/.config/opencode/plugins/openviking`. OpenCode v2 discovers that directory
-  directly; omit the forwarding `openviking.js` wrapper and npm package entry
-  to avoid duplicate plugin registration.
+  `ome/deploy`. The fork's Claude marketplace points at the unified
+  `examples/agent-hook-plugin` directory. Codex resolves that directory from its
+  repository marketplace. Record the ref or release tag used by each host.
+- Install the native OpenCode package from the release tag with
+  `opencode plugin add 'github:oliver-mee/OpenViking#<release-tag>::path:examples/opencode-plugin'`.
+  The package includes the server and TUI entrypoints and the generated runtime.
+  For a source installation, follow the layout in
+  [OpenCode install instructions](examples/opencode-plugin/INSTALL.md).
+  Keep only one installation active in OpenCode's config and discovery paths.
 - Install the companion Toolkit core pack before updating these bundles. It owns
   `openviking-memory`, `openviking-skills`, `ov-experience-memory` and
   `openviking-rule-search`, plus the resource, troubleshooting and Kanban skills.

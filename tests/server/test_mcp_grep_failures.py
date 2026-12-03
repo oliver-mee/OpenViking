@@ -19,12 +19,14 @@ is that the reason travels with the empty list instead of being dropped.
 from types import SimpleNamespace
 
 import pytest
+from mcp.types import CallToolResult
 
 import openviking.server.mcp_endpoint as mcp_endpoint
 from openviking.server.dependencies import set_service
 from openviking.server.identity import RequestContext, Role
 from openviking_cli.exceptions import NotFoundError, PermissionDeniedError
 from openviking_cli.session.user_id import UserIdentifier
+from tests.utils.fastmcp_contract import call_tool as call_fastmcp_tool
 
 CTX = RequestContext(user=UserIdentifier.the_default_user("test_user"), role=Role.ROOT)
 URI = "viking://user/test_user/memories"
@@ -58,8 +60,9 @@ async def test_a_failure_is_not_reported_as_no_matches(exc, code):
 
     _install(grep)
 
-    out = await mcp_endpoint.grep(uri=URI, pattern="anything")
-
+    result = await call_fastmcp_tool(mcp_endpoint.mcp, "grep", {"uri": URI, "pattern": "anything"})
+    assert isinstance(result, CallToolResult) and result.is_error
+    out = result.content[0].text
     assert "No matches found" not in out
     assert code in out
 
@@ -101,8 +104,11 @@ async def test_every_pattern_failing_reports_each_one():
 
     _install(grep)
 
-    out = await mcp_endpoint.grep(uri=URI, pattern=["one", "two"])
-
+    result = await call_fastmcp_tool(
+        mcp_endpoint.mcp, "grep", {"uri": URI, "pattern": ["one", "two"]}
+    )
+    assert isinstance(result, CallToolResult) and result.is_error
+    out = result.content[0].text
     assert out.startswith("grep failed for every pattern:")
     assert "one: INTERNAL:" in out
     assert "two: INTERNAL:" in out
@@ -121,3 +127,94 @@ async def test_a_clean_multi_pattern_search_is_unchanged():
 
     assert out.startswith("Found 2 match(es) across 2 pattern(s):")
     assert "could not be searched" not in out
+
+
+@pytest.mark.asyncio
+async def test_grep_names_only_patterns_that_reach_the_limit():
+    async def grep(uri, pattern, **kwargs):
+        assert kwargs["node_limit"] == 2
+        count = 2 if pattern == "capped" else 1
+        return {
+            "matches": [
+                {"uri": f"{URI}/a.md", "line": index + 1, "content": pattern}
+                for index in range(count)
+            ],
+        }
+
+    _install(grep)
+
+    out = await mcp_endpoint.grep(uri=URI, pattern=["capped", "complete"], node_limit=2)
+
+    assert "Result limit reached (2 matches per pattern)" in out
+    assert "more matches may exist" in out
+    assert "Capped patterns: capped\n" in out
+    assert "[complete]: complete" in out
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("visible_count", [0, 1])
+async def test_grep_preserves_backend_limit_after_permission_filtering(visible_count):
+    async def grep(uri, pattern, **kwargs):
+        return {
+            "matches": [
+                {"uri": f"{URI}/a.md", "line": 1, "content": "visible hit"}
+                for _ in range(visible_count)
+            ],
+            "limit_reached": True,
+        }
+
+    _install(grep)
+
+    out = await mcp_endpoint.grep(uri=URI, pattern="filtered")
+
+    assert "Capped patterns: filtered" in out
+    assert "more matches may exist" in out
+    if visible_count:
+        assert "Found 1 match(es)" in out
+        assert "visible hit" in out
+    else:
+        assert out.startswith("No matches returned for pattern(s): filtered")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("visible_count", [0, 1])
+async def test_grep_reports_candidate_limit_only_for_affected_pattern(visible_count):
+    async def grep(uri, pattern, **kwargs):
+        if pattern == "candidate-capped":
+            return {"matches": [], "candidate_limit_reached": True}
+        return {
+            "matches": [{"uri": f"{URI}/a.md", "line": 1, "content": "hit"}]
+            if visible_count
+            else []
+        }
+
+    _install(grep)
+
+    out = await mcp_endpoint.grep(uri=URI, pattern=["candidate-capped", "complete"])
+
+    assert "Candidate search may have been capped for pattern(s): candidate-capped." in out
+    assert "Result limit reached" not in out
+    if visible_count:
+        assert "L1 [complete]: hit" in out
+    else:
+        assert out.startswith("No matches returned for pattern(s): candidate-capped, complete")
+
+
+@pytest.mark.asyncio
+async def test_grep_reports_matches_limits_and_errors_for_separate_patterns():
+    async def grep(uri, pattern, **kwargs):
+        if pattern == "broken":
+            raise RuntimeError("boom")
+        if pattern == "capped":
+            return {"matches": [], "limit_reached": True}
+        return {"matches": [{"uri": f"{URI}/a.md", "line": 3, "content": "hit"}]}
+
+    _install(grep)
+
+    out = await mcp_endpoint.grep(uri=URI, pattern=["complete", "capped", "broken"])
+
+    assert out.startswith("Found 1 match(es) across 3 pattern(s):")
+    assert "L3 [complete]: hit" in out
+    assert "Capped patterns: capped\n" in out
+    assert "Patterns that could not be searched:\n  broken: INTERNAL:" in out
+    assert "Reference:" in out and "boom" not in out

@@ -58,7 +58,7 @@ async def test_http_all_legacy_tools_and_native_skill_resources(app):
         ) as client:
             data = await rpc(client, "tools/list")
             names = {tool["name"] for tool in data["result"]["tools"]}
-            assert len(names) == 29
+            assert len(names) == 30
             assert {
                 "read",
                 "write",
@@ -66,6 +66,7 @@ async def test_http_all_legacy_tools_and_native_skill_resources(app):
                 "privacy_tree",
                 "list_resources",
                 "read_resource",
+                "session_history",
             } <= names
             result = await call(client, "list_resources")
             assert not result.get("isError")
@@ -264,4 +265,6 @@ async def test_native_skills_and_resource_tools_share_verified_sources():
             "ov-resources",
             "ov-experience-memory",
         }
-        assert len(await client.list_tools()) == 29
+        tools = await client.list_tools()
+        assert len(tools) == 30
+        assert any(tool.name == "session_history" for tool in tools)

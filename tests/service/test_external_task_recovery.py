@@ -25,7 +25,7 @@ from openviking.service.task_tracker import TaskRecord, TaskStatus
         (TaskStatus.CANCELLING, "queued", "remote-1", True),
         (TaskStatus.RUNNING, "polling", "remote-1", True),
         (TaskStatus.CANCELLING, "polling", "remote-1", True),
-        (TaskStatus.CANCELLED, "queued", None, True),
+        (TaskStatus.CANCELLED, "queued", None, False),
         (TaskStatus.CANCELLED, "submitting", None, True),
         (TaskStatus.CANCELLED, "queued", "remote-1", True),
         (TaskStatus.PENDING, "queued", None, False),

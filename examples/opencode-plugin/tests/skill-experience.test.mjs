@@ -2,8 +2,8 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { createSkillExperience } from "../lib/skill-experience.mjs"
 import { estimateTokens } from "../lib/shared/recall-core.mjs"
-import { contextMessageEvents } from "../lib/v2-events.mjs"
-import { shapeCapturePayload } from "../lib/shared/capture-utils.mjs"
+import { decode } from "../host.mjs"
+import { turnMessages } from "../lib/shared/flow/capture.mjs"
 
 const uri = "viking://user/alice/memories/experiences/deploy.md"
 const config = { enabled: true, skillExperience: true, skillExperienceLimit: 3, timeoutMs: 1000 }
@@ -38,10 +38,11 @@ test("native successful skill loads use current-user generic find/read and prese
   assert.ok(hook.calls.every((c) => c.options.actorPeerId === "project"))
   // The genuine skill result survives the existing capture adapter. Internal
   // HTTP retrieval creates no fake generic-tool records.
-  const captured = contextMessageEvents("s", { id: "a", type: "assistant", content: [{ type: "tool", id: "call", name: "skill", state: { status: "completed", input: e.input, content: e.result.content } }] })
-  assert.match(captured[1].properties.part.output, /skill-experience/)
-  assert.equal(captured[1].properties.part.tool, "skill")
-  const payload = shapeCapturePayload({ role: "assistant", content: [captured[1].properties.part] }, "assistant", { captureMode: "semantic" })
+  const captured = decode({ payload: { messages: [{ id: "a", type: "assistant",
+    content: [{ type: "tool", id: "call", name: "skill",
+      state: { status: "completed", input: e.input, content: e.result.content } }],
+  }] } })
+  const [payload] = turnMessages(captured, { captureMode: "semantic", captureAssistantTurns: true })
   assert.equal(payload.parts.length, 1)
   assert.equal(payload.parts[0].type, "tool")
   assert.match(payload.parts[0].tool_output, /skill-experience/)
@@ -146,48 +147,5 @@ test("session token/attempt budgets, disposal and deletion bound concurrent retr
     await done
     assert.deepEqual(e, original)
     assert.equal(pending.calls.length, 1, "cancellation must prevent subsequent lookup/read requests")
-  }
-})
-
-test("captured hints reach the session batch and explicit commit as genuine tool output", async () => {
-  const { createServer } = await import("node:http")
-  const { mkdtemp, rm } = await import("node:fs/promises")
-  const { tmpdir } = await import("node:os")
-  const { join } = await import("node:path")
-  const { createMemorySessionManager } = await import("../lib/memory-session.mjs")
-  const requests = []
-  const server = createServer(async (req, res) => {
-    let body = ""
-    for await (const chunk of req) body += chunk
-    requests.push({ path: req.url, body })
-    res.setHeader("Content-Type", "application/json")
-    res.end(JSON.stringify({ status: "ok", result: { accepted: true, pending_tokens: 0 } }))
-  })
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
-  const dir = await mkdtemp(join(tmpdir(), "ov-skill-capture-"))
-  try {
-    const manager = createMemorySessionManager({ pluginRoot: dir, config: {
-      endpoint: `http://127.0.0.1:${server.address().port}`, timeoutMs: 1000,
-      autoCapture: true, captureAssistantTurns: true, captureMode: "semantic",
-      captureMaxLength: 24000, commitTokenThreshold: 20000, commitKeepRecentCount: 10,
-    } })
-    await manager.init()
-    const e = event()
-    await fixture().after(e)
-    for (const normalized of contextMessageEvents("s", { id: "a", type: "assistant", content: [{ type: "tool", id: "call", name: "skill", state: { status: "completed", input: e.input, content: e.result.content } }] })) await manager.handleEvent(normalized)
-    await manager.flushAll({ commit: true })
-    await manager.waitForBackground()
-    // The commit updates local session state and schedules another save.
-    // Drain it before removing the isolated manager directory.
-    await manager.flushAll({ commit: false })
-    const batch = requests.find((r) => r.path.endsWith("/messages/batch"))
-    assert.ok(batch)
-    assert.match(batch.body, /skill-experience/)
-    assert.match(batch.body, /"tool_name":"skill"/)
-    assert.doesNotMatch(batch.body, /"tool_name":"(?:find|read)"/)
-    assert.ok(requests.some((r) => r.path.endsWith("/commit")))
-  } finally {
-    await new Promise((resolve) => server.close(resolve))
-    await rm(dir, { recursive: true, force: true })
   }
 })

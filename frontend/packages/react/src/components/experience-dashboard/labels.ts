@@ -1,3 +1,12 @@
+import { useLocale } from '../../shared/locale-context.js';
+import {
+  renderErrors as renderEn,
+  trajectoryDetail as detailEn,
+} from './locales/en-US.js';
+import {
+  renderErrors as renderZh,
+  trajectoryDetail as detailZh,
+} from './locales/zh-CN.js';
 import type { ExperienceDashboardLabels } from './types.js';
 import { mergeLabels } from '../../shared/locale.js';
 
@@ -37,6 +46,8 @@ const en: ExperienceDashboardLabels = {
   trajectoryDetails: 'Trajectory details',
   copy: 'Copy',
   copied: 'Copied',
+  copyTrajectoryUri: 'Copy trajectory URI',
+  trajectoryUriCopied: 'Trajectory URI copied',
   copyFailed: 'Copy failed',
 
   empty: 'No experiences',
@@ -54,6 +65,7 @@ const en: ExperienceDashboardLabels = {
   jumpPrevious: 'Jump back some pages',
   jumpNext: 'Jump forward some pages',
   updated: 'Updated',
+  updatedTag: 'Updated',
   success: 'Task success',
   partial: 'Partial success',
   unfinished: 'Unfinished',
@@ -98,6 +110,8 @@ const zh: ExperienceDashboardLabels = {
   trajectoryDetails: '轨迹详情',
   copy: '复制',
   copied: '已复制',
+  copyTrajectoryUri: '复制轨迹 URI',
+  trajectoryUriCopied: '轨迹 URI 已复制',
   copyFailed: '复制失败',
 
   empty: '暂无经验',
@@ -115,6 +129,7 @@ const zh: ExperienceDashboardLabels = {
   jumpPrevious: '向前跳转若干页',
   jumpNext: '向后跳转若干页',
   updated: '更新于',
+  updatedTag: '更新',
   success: '任务成功',
   partial: '部分成功',
   unfinished: '未完成',
@@ -127,5 +142,23 @@ const zh: ExperienceDashboardLabels = {
 export const experienceLabels = (
   locale?: string,
   labels?: Partial<ExperienceDashboardLabels>,
-): ExperienceDashboardLabels =>
-  mergeLabels(locale === 'zh-CN' ? zh : en, labels);
+): ExperienceDashboardLabels => {
+  const merged = mergeLabels(locale === 'zh-CN' ? zh : en, labels);
+  // A host that names only the generic copy action still means the trajectory
+  // URI action. Order: host URI label, host generic label, SDK default.
+  if (labels?.copyTrajectoryUri == null && labels?.copy != null) {
+    merged.copyTrajectoryUri = labels.copy;
+  }
+  if (labels?.trajectoryUriCopied == null && labels?.copied != null) {
+    merged.trajectoryUriCopied = labels.copied;
+  }
+  return merged;
+};
+
+export const trajectoryDetailLabels = (locale: string) =>
+  locale === 'zh-CN' ? detailZh : detailEn;
+
+/** Private render-failure copy; independent of request errors and public label overrides. */
+export function useRenderErrors(locale?: Parameters<typeof useLocale>[0]) {
+  return useLocale(locale) === 'zh-CN' ? renderZh : renderEn;
+}

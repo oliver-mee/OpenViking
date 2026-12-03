@@ -27,11 +27,7 @@ const PENDING_TTL_MS = 10 * 60 * 1000
 export function createV2Recall({
   ctx,
   config,
-  ready = Promise.resolve(),
-  recall,
-  sessionInject,
-  directory,
-  recallEnabled,
+  prepare,
   now = Date.now,
 }) {
   const waitMs = Math.max(0, Number(config?.recallWaitMs ?? 5000))
@@ -51,24 +47,25 @@ export function createV2Recall({
     const messageID = event?.messageID
     if (disposed || !sessionID || !messageID) return
     prune()
-    const text = event?.prompt?.text
-    const parts = typeof text === "string" && text.trim() ? [{ type: "text", text }] : []
-    const input = { sessionID, messageID, directory }
-    const carried = carryover.get(sessionID) ?? []
-    carryover.delete(sessionID)
     const startedAt = now()
+    const deadline = startedAt + waitMs
     const lifetime = lifetimes.get(sessionID) ?? new AbortController()
     lifetimes.set(sessionID, lifetime)
-    pending.set(messageID, {
-      sessionID,
+    const key = entryKey(sessionID, messageID)
+    if (pending.has(key)) return
+    const entry = { sessionID, signal: lifetime.signal, startedAt, deadline }
+    entry.result = Promise.resolve().then(() => prepare(event, {
+      deadline,
       signal: lifetime.signal,
-      startedAt,
-      carried,
-      session: settle(() => sessionInject.buildSessionContext(input, { signal: lifetime.signal }), "session.prompt.profile"),
-      memories: recallEnabled
-        ? settle(() => recall.buildRelevantMemories(input, parts, { deadline: startedAt + waitMs, signal: lifetime.signal }), "session.prompt.recall")
-        : Promise.resolve(undefined),
-    })
+      publishStart: (text) => { entry.start = { text, finishedAt: now() } },
+      publishRecall: (text) => { entry.recall = { text, finishedAt: now() } },
+    }))
+      .then((value) => ({ ...value, finishedAt: now() }))
+      .catch((error) => {
+        if (!lifetime.signal.aborted) logHookError("session.prompt", error)
+        return {}
+      })
+    pending.set(key, entry)
   }
 
   async function inject(event) {
@@ -84,15 +81,15 @@ export function createV2Recall({
       if (Array.isArray(message.content) && message.content.some((part) => part?.metadata?.[METADATA_KEY] === true)) continue
       let text = ledger.get(message.id)
       if (text === undefined) {
-        const entry = pending.get(message.id)
+        const key = entryKey(sessionID, message.id)
+        const entry = pending.get(key)
         if (entry) {
-          pending.delete(message.id)
-          text = await resolve(entry, message.id)
+          entry.resolved ??= resolve(entry)
+          text = await entry.resolved
           if (lifetime.signal.aborted) return
-          if (text) {
-            record(ledger, message.id, text)
-            recorded = true
-          }
+          record(ledger, message.id, text)
+          recorded = true
+          pending.delete(key)
         } else {
           // Messages admitted by releases that awaited recall in `prompt`
           // carry their blocks in persisted metadata.
@@ -112,12 +109,7 @@ export function createV2Recall({
   }
 
   async function forget(sessionID) {
-    lifetimes.get(sessionID)?.abort()
-    lifetimes.delete(sessionID)
-    for (const [messageID, entry] of pending) {
-      if (entry.sessionID === sessionID) pending.delete(messageID)
-    }
-    carryover.delete(sessionID)
+    interrupt(sessionID)
     ledgers.delete(sessionID)
     if (!persist || !ctx?.storage?.remove) return
     try {
@@ -128,58 +120,42 @@ export function createV2Recall({
     }
   }
 
-  async function resolve(entry, messageID) {
-    const remaining = Math.max(0, entry.startedAt + waitMs - now())
+  async function resolve(entry) {
+    const remaining = Math.max(0, entry.deadline - now())
     let timer
-    const deadline = new Promise((done) => {
-      timer = setTimeout(done, remaining)
-      timer.unref?.()
-    })
-    const abort = () => clearTimeout(timer)
     let onAbort
+    const deadline = new Promise((done) => { timer = setTimeout(() => done(null), remaining) })
     const aborted = new Promise((done) => {
-      onAbort = () => { abort(); done(null) }
+      onAbort = () => done(null)
       if (entry.signal.aborted) onAbort()
       else entry.signal.addEventListener("abort", onAbort, { once: true })
     })
-    const inTime = (promise) => Promise.race([promise.then((value) => ({ value })), deadline.then(() => null), aborted])
-    const [session, memories] = await Promise.all([inTime(entry.session), inTime(entry.memories)])
+    const result = await Promise.race([entry.result, deadline, aborted])
     clearTimeout(timer)
     entry.signal.removeEventListener("abort", onAbort)
-    if (entry.signal.aborted) return
-
-    if (!session) {
-      entry.session.then((block) => {
-        if (!block || entry.signal.aborted) return
-        carryover.set(entry.sessionID, [...(carryover.get(entry.sessionID) ?? []), block])
+    if (entry.signal.aborted) return ""
+    const carried = carryover.get(entry.sessionID)
+    carryover.delete(entry.sessionID)
+    const onTime = (part) => part && (waitMs === 0 || part.finishedAt <= entry.deadline)
+    if (onTime(result)) return joinBlocks([...(carried || []), result.context])
+    const start = onTime(entry.start) ? entry.start.text : ""
+    const recall = onTime(entry.recall) ? entry.recall.text : ""
+    if (!start) {
+      entry.result.then(({ startContext }) => {
+        if (!startContext || entry.signal.aborted) return
+        carryover.set(entry.sessionID, [startContext])
       })
     }
-    if (!session || !memories) {
-      log("INFO", "recall", "OpenViking context missed the wait budget", {
-        opencode_session: entry.sessionID,
-        message: messageID,
-        waitMs,
-        session: session ? "ready" : "late",
-        recall: memories ? "ready" : "late",
-      })
-    }
-    const text = joinBlocks([...entry.carried, session?.value, memories?.value])
-    if (text) {
-      log("INFO", "recall", "Injected OpenViking context", {
-        opencode_session: entry.sessionID,
-        waitedMs: Math.max(0, now() - entry.startedAt),
-      })
-    }
-    return text
+    return joinBlocks([...(carried || []), start, recall])
   }
 
-  function settle(start, hook) {
-    return Promise.resolve(ready)
-      .then(start)
-      .catch((error) => {
-        logHookError(hook, error)
-        return undefined
-      })
+  function interrupt(sessionID) {
+    lifetimes.get(sessionID)?.abort()
+    lifetimes.delete(sessionID)
+    for (const [key, entry] of pending) {
+      if (entry.sessionID === sessionID) pending.delete(key)
+    }
+    carryover.delete(sessionID)
   }
 
   function prune() {
@@ -239,8 +215,10 @@ export function createV2Recall({
     await Promise.all(writes.values())
   }
 
-  return { prefetch, inject, forget, dispose }
+  return { prefetch, inject, interrupt, forget, dispose }
 }
+
+const entryKey = (sessionID, messageID) => JSON.stringify([sessionID, messageID])
 
 function record(ledger, messageID, text) {
   ledger.set(messageID, text)

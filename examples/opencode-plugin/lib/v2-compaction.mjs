@@ -59,7 +59,7 @@ export function createV2Compaction(ctx, config, sessionManager, { signal, fetche
     if (!session || session.id !== sessionID || session.location?.directory !== ctx.location?.directory ||
         (ctx.location?.project?.id && session.projectID !== ctx.location.project.id) ||
         (config.skipSubagentSessions && session.parentID)) return null
-    const mapped = sessionManager.getMappedSessionId(sessionID)
+    const mapped = sessionManager?.getMappedSessionId(sessionID)
     const expected = session.parentID
       ? deriveHarnessSessionId("oc-", session.parentID, `subagent-${sessionID}`)
       : deriveHarnessSessionId("oc-", sessionID)

@@ -10,6 +10,11 @@ For example, the Lighthouse project's goals, feedback process, and preparation t
 
 In OpenViking, the LLM Wiki Skill defines how to organize the material, and the Compile Runtime reads the sources and generates pages. The wiki remains available for reading and retrieval; check key conclusions against the original sources. The following walkthrough compiles the Lighthouse materials.
 
+Resource Markdown can declare retrieval tags in its frontmatter, for example
+`tags: [topic, role=canonical, type=guide]`. Compile publishes valid explicit `k=v`
+tags with append semantics, preserving unrelated existing tags. Plain topical labels
+remain document metadata. Missing or empty declarations do not clear retrieval tags.
+
 ## Prepare sources and a Skill
 
 Use a service with a configured Compile Runtime. The local default is VikingBot installed with `openviking[bot]` and enabled with `--with-bot`; see the [quickstart](02-quickstart.md) for model and connection setup.
@@ -21,16 +26,29 @@ ov add-skill ./llm-wiki-v1.zip -p viking://agent/skills --wait
 ov read viking://agent/skills/llm-wiki/SKILL.md
 ```
 
-The package contains the project's LLM Wiki Skill. Compilation calls the model and writes output into a new directory. Use another target name for repeat runs.
+The package contains the project's LLM Wiki Skill. Compilation calls the model and writes output into a new directory.
+
+For image sources, Compile prepares a temporary model input with a long edge of at most 2,048 pixels and an inline size of at most 3.75 MiB. Images within both limits are sent as-is. Larger static images are resized or compressed when needed, and citations still point to the original resource. The source download precheck is 20 MiB, and images above 24 million pixels are rejected before raster decoding.
 
 ## Submit compilation
 
+Create a named configuration with the sources, target, Skill, and optional `--instruction` and `--args`.
+
 ```bash
-ov compile --from viking://resources/onboarding-en-v1 \
+ov compile create --compile-name lighthouse-wiki \
+  --from viking://resources/onboarding-en-v1 \
   --to viking://resources/onboarding-wiki-en-v1 \
   --skill viking://agent/skills/llm-wiki \
   --instruction "Generate index.md and entity/lighthouse.md in English. Explain the isolated-network feedback pilot using the project, feedback, and meeting sources. Preserve full viking:// source URIs and identify undecided dates. Write only inside the target directory."
 ```
+
+Create the configuration once. Submit each run by name:
+
+```bash
+ov compile --compile-name lighthouse-wiki
+```
+
+Execution reuses the configuration's saved `from`, `to`, `skill`, and `instruction`.
 
 Record the returned `cmp_...` task ID and inspect progress:
 
@@ -42,10 +60,11 @@ Check every 5 seconds for up to 5 minutes initially. Read outputs after `complet
 
 After compilation, the target directory should contain an index and a project page. See the [sample Wiki page](/quickstart/wiki-output-en-v1.txt) for content organization and source citations, then follow the checks below to review your output.
 
-Resource Markdown can declare retrieval tags in its frontmatter, for example
-`tags: [topic, role=canonical, type=guide]`. Compile publishes valid explicit `k=v`
-tags with append semantics, preserving unrelated existing tags. Plain topical labels
-remain document metadata. Missing or empty declarations do not clear retrieval tags.
+The first run is full. Subsequent runs use the last successful baseline. The name is required, case-sensitive, and unique for the current user within an account; it contains Han characters, ASCII letters, digits, underscores, or hyphens. ASCII-only names allow up to 64 characters. A name containing any Han character allows up to 32 characters in total. The first character cannot be a hyphen. Different users can use the same name. See [configuration and execution](../api/23-agent-runtime.md) for schedules and invocation timestamps.
+
+The direct `ov compile --from … --to … --skill …` form is deprecated and still performs a one-off full compile.
+
+To change the Compile storage backend, see the [server configuration guide](../guides/01-configuration.md#compile-store).
 
 ## Open the body page
 

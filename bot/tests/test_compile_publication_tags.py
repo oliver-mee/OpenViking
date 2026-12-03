@@ -4,10 +4,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from vikingbot.compile.hashing import content_hash
 from vikingbot.compile.models import WikiBundleDraft
 from vikingbot.compile.ops.finalize import run
 from vikingbot.compile.renderer import WikiRenderer
+from vikingbot.compile.results import Document
 
 from openviking.utils.tags import merge_search_tags
 
@@ -107,33 +107,31 @@ async def test_pipeline_publication_preserves_declared_metadata_and_body(
     old, declaration, expected
 ):
     body = BODY.replace("tags: [topic, Role=Canonical, type=guide]", declaration)
-    artifact = {
-        "path": "guide.md",
-        "owner": "writer",
-        "content": body,
-        "sha256": content_hash(body),
-        "base_hash": content_hash(old) if old else None,
-        "source_refs": [],
-    }
-    files = SimpleNamespace(
-        sandbox=Sandbox(), get=AsyncMock(return_value=artifact), put=AsyncMock()
-    )
+    old_body = body if old == BODY else old
+    document = Document("guide.md", "guide.md")
+    sandbox = Sandbox()
+    await sandbox.write_file(document.workspace_path, body)
+    files = SimpleNamespace(sandbox=sandbox, put=AsyncMock())
     runtime = SimpleNamespace(
         skill_target=False,
         files=files,
-        skill="Preserve declared tags.",
-        old={"guide.md": old} if old else {},
+        old={"guide.md": old_body},
         target=ROOT,
-        changes=None,
-        output_instructions="",
-        request=SimpleNamespace(instruction="Publish guide."),
-        warnings=[],
-        evidence={},
         output_format="wiki",
+        client=SimpleNamespace(
+            download_bytes=AsyncMock(
+                return_value=old_body.encode() if old_body is not None else None
+            )
+        ),
     )
-    rendered = await run(runtime, ["artifact"])
+    rendered = await run(runtime, [document])
+    uri = ROOT + "/guide.md"
+    if old_body == body and expected is None:
+        assert rendered.operations == []
+        assert rendered.unchanged == [uri]
+        return
     operation = rendered.operations[0]
     assert operation["content"] == body
-    assert operation["mode"] == ("replace" if old else "create")
+    assert operation["mode"] == ("replace" if old_body is not None else "create")
     assert operation.get("tags") == expected
     assert operation.get("tag_mode") == ("append" if expected else None)

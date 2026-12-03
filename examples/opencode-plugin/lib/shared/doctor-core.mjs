@@ -1,4 +1,4 @@
-// GENERATED FROM examples/memory-plugin-shared/lib. DO NOT EDIT.
+// GENERATED FROM examples/agent-hook-plugin/lib. DO NOT EDIT.
 /**
  * Harness-agnostic building blocks for the memory plugin doctor scripts.
  *
@@ -816,10 +816,10 @@ export function checkWorkspace(report, { cwd = process.cwd(), env = process.env,
   const foundBy = rootKind === "git" ? git.kind : `${TEAM_FILE}${git ? ` inside ${git.kind}` : ""}`;
   report.ok(`workspace  ${homeShort(root)}  ← ${foundBy}`);
 
-  const resolved = resolveWorkspaceSettings(cwd, env, { clientVersion });
+  const resolved = resolveWorkspaceSettings(cwd, env, { clientVersion, readOnly: true });
   summary.settings = resolved.settings;
   summary.provenance = resolved.provenance;
-  const identity = resolveWorkspaceIdentity({ cwd, env });
+  const identity = resolveWorkspaceIdentity({ cwd, env, cache: false });
   const registryPath = entryPath(root, env, identity);
 
   for (const { layer, path } of [
@@ -1278,7 +1278,7 @@ export function reportCredentials(report, cfg, sources, { account = "", user = "
 
 /** The peer this directory sends, where it came from, and what it costs when there is none. */
 export function reportPeer(report, cfg, { cwd = process.cwd() } = {}) {
-  const peer = resolveEffectivePeerId({ cfg, cwd });
+  const peer = resolveEffectivePeerId({ cfg, cwd, identity: resolveWorkspaceIdentity({ cwd, cache: false }) });
   report.info(`peer     ${peer.peerId || "(none)"}  ← ${peer.source} (${peer.origin})`);
   if (peer.origin === "unresolved") {
     report.info(
@@ -1419,7 +1419,10 @@ export function checkEnvironment(report, { cliName, cliVersionArgs = ["--version
     report.info(`PATH resolves node to ${nodeOnPath} (this run used ${nodePath})`);
   }
 
-  const cli = runCommand(cliName, cliVersionArgs, { timeoutMs: 15000 });
+  const cliPath = cliVersionArgs === null ? whichCommand(cliName) : "";
+  const cli = cliVersionArgs === null
+    ? { ok: Boolean(cliPath), stdout: cliPath }
+    : runCommand(cliName, cliVersionArgs, { timeoutMs: 15000 });
   if (cli.ok) {
     if (onCliFound) onCliFound(report, cli);
     else report.ok(cli.stdout.split("\n")[0]);
