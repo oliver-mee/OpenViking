@@ -14,12 +14,13 @@ import {
   writeHookState,
 } from "../agent-hook-runtime.mjs";
 import { buildCaptureMessage, hasCaptureTrigger, isCaptureEnabled } from "../capture-utils.mjs";
+import { hasPendingWrites } from "../pending-queue.mjs";
 import { isAuthFailure } from "../retryable.mjs";
 import { commitWhenDue } from "./commit.mjs";
 import { appendNote, clearNotes, readNotes } from "./notes.mjs";
 import { deferContext } from "./pointer.mjs";
 
-const BOUNDARY = { compactSoon: "compact", end: "end" };
+const BOUNDARY = { compactSoon: "compact", end: "end", explicitCommit: "explicit" };
 const LOCK_WAIT_MS = 5000;
 const STALE_LOCK_MS = 60_000;
 const LOCK_HEARTBEAT_MS = 10_000;
@@ -111,7 +112,9 @@ async function captureTurns(ctx, state, stateFile) {
   let captured = 0;
   let settled = messages.length;
   if (sends.length > 0) {
-    const result = await addAgentMessages(ctx.fetchJSON, ctx.sessionId, sends, ctx.peerId);
+    const result = await addAgentMessages(ctx.fetchJSON, ctx.sessionId, sends, ctx.peerId, {
+      queue: boundary !== "explicit",
+    });
     sent = result.sent;
     captured = result.sent + result.queued;
     // Content the server refused will never land, so the request it refused
@@ -153,9 +156,18 @@ function lockWaitMs(ctx) {
 export async function capture(ctx) {
   const { host } = ctx;
   const enabled = isCaptureEnabled(ctx.cfg);
+  if (ctx.stage === "explicitCommit" && !enabled) {
+    ctx.outcome.commitStatus = "disabled";
+    return {};
+  }
   const done = await withAgentHookLock(host.id, ctx.stateKey, async (stateFile) => {
+    ctx.signal?.throwIfAborted();
+    if (ctx.stage === "explicitCommit" && await hasPendingWrites(ctx.sessionId)) {
+      ctx.outcome.commitStatus = "pending_capture";
+      return true;
+    }
     const read = await readHookState(host.id, ctx.stateKey);
-    let state = deferContext(ctx, read);
+    let state = ctx.stage === "explicitCommit" ? read : deferContext(ctx, read);
     if (enabled) {
       if (ctx.read.note) await appendNote(stateFile, ctx.read.note);
       if (ctx.stage !== "toolResult") state = await captureTurns(ctx, state, stateFile);

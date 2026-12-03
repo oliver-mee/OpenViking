@@ -40,7 +40,6 @@ import {
 
 const PLUGIN_ROOT = resolvePath(dirname(fileURLToPath(import.meta.url)), "..")
 const REQUIRED_PLUGIN_FILES = ["index.mjs", "package.json", "servers/mcp-proxy.mjs", "lib/shared/plugin-config.mjs"]
-const SKILLS = ["openviking-memory", "openviking-skills", "ov-experience-memory", "openviking-rule-search", "ov-memory-doctor"]
 const NPM_PACKAGE = "@openviking/opencode-plugin"
 const INSTALL_FIX = "curl -fsSL https://openviking.ai/install | bash -s -- --harness opencode"
 
@@ -78,7 +77,7 @@ function readJsonc(path) {
   }
 }
 
-const loadOpencodeConfig = () => loadConfig(PLUGIN_ROOT, process.cwd())
+const loadOpencodeConfig = () => loadConfig(PLUGIN_ROOT, process.cwd(), { readOnly: true })
 
 function checkInstall(report) {
   report.section("Plugin install")
@@ -116,9 +115,7 @@ function checkInstall(report) {
     report.warn(`the 'openviking' MCP server is switched off in ${homeShort(configPath)}`, "the plugin does not re-enable it, so the OpenViking MCP tools and bundled skills are missing", "remove the enabled: false / disabled: true from that entry")
   } else report.ok("MCP server 'openviking' is registered by the plugin at startup")
 
-  const absent = SKILLS.filter((skill) => !existsPath(join(PLUGIN_ROOT, "skills", skill, "SKILL.md")))
-  if (absent.length) report.warn(`skills missing from ${homeShort(join(PLUGIN_ROOT, "skills"))}`, absent.join(", "), INSTALL_FIX)
-  else report.ok(`${SKILLS.length} bundled skills`)
+  report.info("Shared OpenViking skills come from the Toolkit companion pack")
 }
 
 function checkConfig(report, cfg, host) {
@@ -186,6 +183,7 @@ const HOST = {
   harness: "opencode",
   pluginRoot: PLUGIN_ROOT,
   cliName: "opencode",
+  cliVersionArgs: null,
   launcherHint: "OpenCode",
   loadConfig: loadOpencodeConfig,
   checkInstall,

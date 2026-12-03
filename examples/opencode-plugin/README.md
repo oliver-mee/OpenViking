@@ -1,5 +1,22 @@
 # OpenViking OpenCode Plugin
 
+The downstream package uses the Toolkit core companion pack for shared
+OpenViking skills. See [DEPLOYMENT.md](../../DEPLOYMENT.md) for this fork's
+native directory and Git install commands.
+
+The OpenCode v2 prompt hook starts recall when the user submits a message.
+The model-context hook waits up to `plugin.opencode.recallWaitMs` from that
+point (default 5000 ms). Context selected for a turn is replayed from host
+storage. Set `recallLedger: false` to keep replay in memory for this process.
+
+The OpenViking picker provides Status, Doctor, Recall and a current-session
+Commit. Commit reports server acceptance. Extraction can complete
+asynchronously. Enable `skillExperience` to add scoped experience hints after a
+successful native skill load. Set `recallRewrite: "client"` and
+`recallCompressModel: "provider/model"` for native compression. Set
+`takeoverEnabled` to include a completed archive reference during native
+compaction. Each option belongs under `plugin.opencode`.
+
 > **Working memory is now opt-in.** Update installed plugins separately from the OV server, then restart the host. Existing explicit settings still take precedence. See the [default-off upgrade guide](../../docs/en/guides/working-memory-default-off.md) for native history, re-enabling WM, and old-conversation handoffs.
 
 A unified OpenCode plugin for OpenViking repository retrieval and persistent context. It runs the same capture, recall and commit flow as the other OpenViking plugins, in-process through OpenCode's plugin hooks, and registers OpenViking's standard stdio MCP proxy for model tools. Agents do not need to run `ov` shell commands.

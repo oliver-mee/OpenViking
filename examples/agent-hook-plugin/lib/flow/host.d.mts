@@ -16,6 +16,7 @@ export type Stage =
   | "compactSoon"
   /** The session is over. */
   | "end"
+  | "explicitCommit"
   /** The host compacted and reports it in an event of its own. */
   | "compacted"
   /** A tool is about to run. */

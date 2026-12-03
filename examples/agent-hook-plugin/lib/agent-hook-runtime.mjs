@@ -281,11 +281,11 @@ export async function addAgentMessage(fetchJSON, sessionId, payload) {
  * actor-peer header scopes reads, not session writes. A payload that already
  * names its peer keeps it; an empty `peerId` (peer mode off) stamps nothing.
  */
-export async function addAgentMessages(fetchJSON, sessionId, payloads, peerId = "") {
+export async function addAgentMessages(fetchJSON, sessionId, payloads, peerId = "", { queue = true } = {}) {
   const stamped = peerId
     ? payloads.map((payload) => (payload.peer_id ? payload : { ...payload, peer_id: peerId }))
     : payloads;
-  return sendSessionMessages(fetchJSON, sessionId, stamped, { enqueueOnRetryable: true });
+  return sendSessionMessages(fetchJSON, sessionId, stamped, { enqueueOnRetryable: queue });
 }
 
 export async function commitAgentSession(fetchJSON, sessionId, log = () => {}, payload = {}) {
@@ -372,6 +372,7 @@ export async function recallDetailsForPrompt(fetchJSON, cfg, prompt, cwd, log = 
     // and the cross-turn dedup ledger for these thin harnesses.
     sessionId: options.sessionId || "",
     excludeUris: cfg.recallExcludeUris,
+    digestCachePath: options.digestCachePath,
     log,
     ...(options.runCompressor ? { runCompressor: options.runCompressor, localCompressorAvailable: true } : {}),
   });

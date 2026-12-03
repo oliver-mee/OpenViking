@@ -17,11 +17,32 @@ import { archiveBlock, contextBlock, profileBlock } from "./start.mjs";
 
 const DUPLICATE_PROMPT_MS = 500;
 
+async function fetchRecall(ctx, prompt, startedAt) {
+  const { host, payload } = ctx;
+  let compressor;
+  try {
+    compressor = payload.createCompressor?.();
+    const recall = await recallDetailsForPrompt(ctx.fetchJSON, ctx.cfg, prompt, ctx.cwd, ctx.log, {
+      sessionId: ctx.sessionId,
+      runCompressor: compressor?.run ?? await host.compress?.(ctx.cfg, ctx.log, ctx),
+      digestCachePath: payload.digestCachePath,
+    });
+    ctx.outcome.recall = { ...recall, block: undefined, latencyMs: Date.now() - startedAt };
+    return recall;
+  } catch (error) {
+    if (!ctx.signal?.aborted) ctx.logError("recall", error);
+    return { block: "", stage: "error" };
+  } finally {
+    compressor?.close();
+  }
+}
+
 export async function promptSubmit(ctx) {
-  const { host, read, logError } = ctx;
+  const { host, read } = ctx;
   const prompt = read.prompt || "";
   if (!prompt) return {};
   const context = await withAgentHookLock(host.id, ctx.stateKey, async (stateFile) => {
+    ctx.signal?.throwIfAborted();
     const state = await readHookState(host.id, ctx.stateKey);
     const promptHash = stableHash(prompt);
     const now = Date.now();
@@ -37,6 +58,10 @@ export async function promptSubmit(ctx) {
     const { compaction } = read;
     let profileStale = Boolean(state.profileStale)
       || (compaction !== undefined && compaction !== state.profileCompaction);
+    const cachedRecall = state.promptHash === promptHash ? state.recallBlock : "";
+    const recallPromise = ctx.payload.deferredPrompt && !cachedRecall
+      ? fetchRecall(ctx, prompt, now)
+      : null;
     if (profileStale || (firstPrompt && !profileInjected)) {
       const profile = await profileBlock(ctx);
       if (profile) {
@@ -52,22 +77,14 @@ export async function promptSubmit(ctx) {
       if (archive) parts.push(contextBlock("session-start", archive));
     }
 
-    let recallBlock = state.promptHash === promptHash ? state.recallBlock : "";
-    if (!recallBlock) {
-      const recall = await recallDetailsForPrompt(ctx.fetchJSON, ctx.cfg, prompt, ctx.cwd, ctx.log, {
-        sessionId: ctx.sessionId,
-        runCompressor: await host.compress?.(ctx.cfg, ctx.log, ctx),
-      }).catch((error) => {
-        logError("recall", error);
-        return { block: "", stage: "error" };
-      });
-      recallBlock = recall.block || null;
-      ctx.outcome.recall = { ...recall, block: undefined, latencyMs: Date.now() - now };
+    const recallBlock = cachedRecall || (await (recallPromise ?? fetchRecall(ctx, prompt, now))).block || null;
+    const delivered = deliverPointer(ctx, state);
+    if (ctx.payload.deferredPrompt) {
+      ctx.outcome.startContext = [...parts, delivered.pointer].filter(Boolean).join("\n\n");
     }
     if (recallBlock) parts.push(recallBlock);
-
-    const delivered = deliverPointer(ctx, state);
     if (delivered.pointer) parts.push(delivered.pointer);
+    ctx.signal?.throwIfAborted();
     if (read.note && isCaptureEnabled(ctx.cfg)) await appendNote(stateFile, read.note, now);
 
     await writeHookState(host.id, ctx.stateKey, {

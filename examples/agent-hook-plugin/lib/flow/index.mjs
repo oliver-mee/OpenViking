@@ -23,7 +23,7 @@ import { eventSessionId, nativeSessionId, toolCall } from "./tool.mjs";
 export { toolCall };
 
 /** Stages that write to OpenViking and answer nothing the model reads. */
-const WRITE_STAGES = new Set(["turnEnd", "compactSoon", "end", "toolResult"]);
+const WRITE_STAGES = new Set(["turnEnd", "compactSoon", "end", "toolResult", "explicitCommit"]);
 
 export const stageOf = (host, event) => host.events[event] || "";
 export const isWriteStage = (stage) => WRITE_STAGES.has(stage);
@@ -81,7 +81,8 @@ function transcriptReader(host) {
  * know what the event did; a hook process leaves the config to be loaded for
  * the event's directory.
  */
-export async function runStage(host, event, payload = {}, { detached = false, cfg: given, outcome = {} } = {}) {
+export async function runStage(host, event, payload = {}, { detached = false, cfg: given, outcome = {}, signal } = {}) {
+  signal?.throwIfAborted();
   const stage = stageOf(host, event);
   if (!stage) return {};
   if (stage === "toolCall") return toolCall(host, payload, event);
@@ -95,7 +96,13 @@ export async function runStage(host, event, payload = {}, { detached = false, cf
   // A write would rather be retried than settled by an answer that is not the
   // server's (a proxy's HTML page), and gets the longer of the two timeouts.
   const writes = isWriteStage(stage);
-  const agent = makeAgentFetchJSON(cfg, cwd, { requireJsonBody: writes });
+  const agent = makeAgentFetchJSON(cfg, cwd, { requireJsonBody: writes, defaultTimeoutMs: writes ? cfg.captureTimeoutMs : cfg.timeoutMs });
+  const fetchJSON = signal
+    ? (path, init = {}, options) => {
+      signal.throwIfAborted();
+      return agent.fetchJSON(path, { ...init, signal }, options);
+    }
+    : agent.fetchJSON;
   const ctx = {
     host,
     event,
@@ -111,7 +118,8 @@ export async function runStage(host, event, payload = {}, { detached = false, cf
     stateKey: child ? `${nativeId}__${child.replace(/[^A-Za-z0-9._-]/g, "-")}` : nativeId,
     sessionId: eventSessionId(host, read, nativeId),
     budgetMs: host.budgets?.[event] || 0,
-    fetchJSON: withRequestBudget(agent.fetchJSON, host.budgets?.[event], writes ? cfg.captureTimeoutMs : cfg.timeoutMs),
+    signal,
+    fetchJSON: withRequestBudget(fetchJSON, host.budgets?.[event], writes ? cfg.captureTimeoutMs : cfg.timeoutMs),
     // The peer the actor-peer header already carries, stamped into captured
     // messages because session writes read it from the body only.
     get peerId() { return agent.effectivePeer.peerId; },

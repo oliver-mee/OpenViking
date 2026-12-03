@@ -105,6 +105,7 @@ export function createOpencodeHost({ dataDir = "", mcpEnabled = true } = {}) {
       prompt: "prompt",
       "execution.ended": "turnEnd",
       compaction: "compactSoon",
+      "session.commit": "explicitCommit",
       "session.deleted": "end",
       "execute.before": "toolCall",
     },

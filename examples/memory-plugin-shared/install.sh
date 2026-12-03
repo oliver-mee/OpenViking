@@ -2839,6 +2839,11 @@ skills_predate_ownership() { # skills_predate_ownership <client>
   fi
 }
 
+host_skills_dir() {
+  if [ -d "$1/host-skills" ]; then printf '%s\n' "$1/host-skills"
+  else printf '%s\n' "$1/skills"; fi
+}
+
 install_host_skills() { # install_host_skills <client> <source-dir> <skills-dir> [<adopt-untracked>]
   local client="$1" source="$2" dest="$3" adopt="${4:-0}" lib skill
   lib="$(require_install_lib_dir)" || return 1
@@ -3051,7 +3056,7 @@ install_cursor() {
   agent_write_json_configs cursor "$hooks_path" "$mcp_path" "$root" cursor "$NODE_BIN"
   mkdir -p "$HOME/.cursor/rules"
   cp "$root/hosts/cursor/rules/openviking-memory.mdc" "$HOME/.cursor/rules/openviking-memory.mdc"
-  install_host_skills cursor "$root/skills" "$HOME/.cursor/skills" "$adopt" || return 1
+  install_host_skills cursor "$(host_skills_dir "$root")" "$HOME/.cursor/skills" "$adopt" || return 1
   info "$(t 'Cursor hooks installed:' 'Cursor hooks 已安装：') $hooks_path"
   info "$(t 'Cursor MCP installed:' 'Cursor MCP 已安装：') $mcp_path"
   info "$(t 'Cursor Rule and Skill installed under ~/.cursor.' 'Cursor Rule 与 Skill 已安装到 ~/.cursor。')"
@@ -3086,7 +3091,7 @@ install_zcode() {
   # Merge the generated hooks.json and mcp.json into config.json so ZCode picks them up.
   zcode_merge_config "$config_path" "$hooks_path" "$mcp_path" \
     || { warn "$(t 'Failed to merge ZCode config' 'ZCode 配置合并失败')"; return 1; }
-  install_host_skills zcode "$root/skills" "$HOME/.zcode/skills" || return 1
+  install_host_skills zcode "$(host_skills_dir "$root")" "$HOME/.zcode/skills" || return 1
   info "$(t 'ZCode hooks installed:' 'ZCode hooks 已安装：') $config_path (hooks.events)"
   info "$(t 'ZCode MCP installed:' 'ZCode MCP 已安装：') $config_path (mcp.servers)"
   info "$(t 'ZCode skills installed:' 'ZCode skill 已安装：') $HOME/.zcode/skills"
@@ -3152,7 +3157,7 @@ fs.rmSync(tmp, { recursive: true, force: true });
 fs.mkdirSync(tmp, { recursive: true });
 fs.copyFileSync(path.join(hostDir, "plugin.json"), path.join(tmp, "plugin.json"));
 fs.writeFileSync(path.join(tmp, "hooks.json"), JSON.stringify(hooks, null, 2) + "\n", { mode: 0o600 });
-fs.cpSync(path.join(root, "skills"), path.join(tmp, "skills"), { recursive: true });
+fs.cpSync(path.join(root, fs.existsSync(path.join(root, "host-skills")) ? "host-skills" : "skills"), path.join(tmp, "skills"), { recursive: true });
 if (!userHasServer) {
   // MCP commands run without a shell and expand no environment variables, so
   // every value is written out in full.
@@ -3213,7 +3218,7 @@ install_kimicode() {
     return 1
   }
   # The manifest names ./skills/, resolved from the plugin root.
-  mv "$root/skills" "$bundle/skills" || {
+  mv "$(host_skills_dir "$root")" "$bundle/skills" || {
     rm -rf "$bundle"
     return 1
   }
@@ -3333,7 +3338,7 @@ install_marketplace_host() { # install_marketplace_host <host> <label> "<cli>...
   # layout the host reads.
   config="$bundle/$host-config"
   cp -R "$root/hosts/$host" "$config" || { rm -rf "$bundle"; return 1; }
-  mv "$root/skills" "$config/skills" || { rm -rf "$bundle"; return 1; }
+  mv "$(host_skills_dir "$root")" "$config/skills" || { rm -rf "$bundle"; return 1; }
   find "$root/hosts/$host" -mindepth 1 -maxdepth 1 ! -name '*.mjs' -exec rm -rf {} +
   # The host copies the plugin directory into its cache, so it has to carry
   # the whole agent-hook layout under agent-integrations/ (the shape the Kimi
@@ -3411,7 +3416,7 @@ install_trae_variant() { # install_trae_variant <trae|trae-cn>
   hooks_path="$HOME/.$client_id/hooks.json"
   mcp_path="$(trae_mcp_path "$client_id")"
   agent_write_json_configs trae "$hooks_path" "$mcp_path" "$root" "$client_id" "$NODE_BIN"
-  install_host_skills "$client_id" "$root/skills" "$HOME/.$client_id/skills" "$adopt" || return 1
+  install_host_skills "$client_id" "$(host_skills_dir "$root")" "$HOME/.$client_id/skills" "$adopt" || return 1
   info "$client_id hooks: $hooks_path"
   info "$client_id MCP: $mcp_path"
   info "$client_id skills: $HOME/.$client_id/skills"

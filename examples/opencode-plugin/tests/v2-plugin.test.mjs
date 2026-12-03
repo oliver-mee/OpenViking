@@ -4,11 +4,12 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { createV2Recall } from "../lib/v2-recall.mjs"
 import { injectV2Context, startV2Plugin } from "../lib/v2-plugin.mjs"
 import { readRequestBody, scrubOpenVikingEnv, withMockOpenViking, writeJson } from "../../memory-plugin-shared/testing/support.mjs"
 
 const pluginRoot = fileURLToPath(new URL("..", import.meta.url))
-const BUNDLED_SKILLS = ["openviking-memory", "openviking-rule-search", "openviking-skills", "ov-experience-memory", "ov-memory-doctor"]
+const BUNDLED_SKILLS = []
 
 // Every path the plugin writes or reads points into a fresh directory, and the
 // server is a loopback mock.
@@ -113,7 +114,7 @@ test("existing skills override bundled skills by ID or name", async () => {
     )
     const cleanup = await startV2Plugin(ctx, { pluginRoot })
     assert.deepEqual(skillSources.map((skill) => skill.id).sort(), [
-      "openviking-rule-search", "openviking-skills", "ov-experience-memory", "ov-memory-doctor", "project-memory",
+      "openviking-skills", "project-memory",
     ])
     await cleanup()
   })
@@ -206,4 +207,28 @@ test("dispose commits a session that captured something", async () => {
   })
   assert.ok(bodies.some(([, path]) => path.includes("/sessions/oc-ses_a/messages")))
   assert.ok(bodies.some(([method, path]) => method === "POST" && path === "/api/v1/sessions/oc-ses_a/commit"))
+})
+
+test("the prompt hook returns before recall and the context hook replays after restart", async () => {
+  const storage = new Map()
+  const ctx = { storage: { get: async (key) => storage.get(key), set: async (key, value) => storage.set(key, value) } }
+  const sessionID = "s"
+  const messageID = "m"
+  const event = () => ({ sessionID, messages: [{ id: messageID, role: "user", content: "question" }] })
+  let release
+  const ready = new Promise((resolve) => { release = resolve })
+  const recall = createV2Recall({ ctx, config: { recallWaitMs: 10000 }, prepare: () => ready })
+  assert.equal(recall.prefetch({ sessionID, messageID }), undefined)
+  const modelEvent = event()
+  const prompt = recall.inject(modelEvent)
+  assert.equal(modelEvent.messages[0].content, "question")
+  release({ context: "the retrieval block" })
+  await prompt
+  assert.equal(modelEvent.messages[0].content[0].text, "the retrieval block")
+  await recall.dispose()
+  const resumed = createV2Recall({ ctx, config: {}, prepare: () => assert.fail("unexpected retrieval") })
+  const later = event()
+  await resumed.inject(later)
+  assert.deepEqual(later, modelEvent)
+  await resumed.dispose()
 })

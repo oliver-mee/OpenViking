@@ -36,7 +36,7 @@ export const TARGETS = [
   {
     root: join(ROOT, "examples", "opencode-plugin"),
     dir: join(ROOT, "examples", "opencode-plugin", "lib", "shared"),
-    committed: false,
+    committed: true,
   },
   {
     root: join(ROOT, "examples", "dsh-memory-plugin"),
@@ -78,8 +78,8 @@ export const DATA_TARGETS = [
 export const SKILLS_DIR = join(ROOT, "examples", "skills");
 const HOOK_HOST_SKILLS = ["openviking-memory", "openviking-skills", "ov-experience-memory", "openviking-rule-search", "ov-memory-doctor"];
 const SKILL_DIRS = [
-  { dir: "examples/agent-hook-plugin/skills", skills: HOOK_HOST_SKILLS, committed: true },
-  { dir: "examples/opencode-plugin/skills", skills: HOOK_HOST_SKILLS, committed: false },
+  { dir: "examples/agent-hook-plugin/skills", skills: ["ov-memory-doctor"], committed: true },
+  { dir: "examples/agent-hook-plugin/host-skills", skills: HOOK_HOST_SKILLS, committed: true },
   { dir: "examples/dsh-memory-plugin/skills", skills: HOOK_HOST_SKILLS, committed: false },
   { dir: "examples/pi-coding-agent-extension/skills", skills: HOOK_HOST_SKILLS, committed: false },
   { dir: "examples/openclaw-plugin/skills", skills: ["ov-experience-memory", "openviking-rule-search"], committed: true },

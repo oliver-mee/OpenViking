@@ -84,7 +84,8 @@ export function createOvHttp(cfg = {}, {
         }),
         ...(init.headers || {}),
       };
-      const response = await fetch(`${baseUrl}${path}`, { ...init, headers, signal: controller.signal });
+      const signal = init.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal;
+      const response = await fetch(`${baseUrl}${path}`, { ...init, headers, signal });
       const body = await response.json().catch((error) => {
         if (!(error instanceof SyntaxError)) throw error;
         return null;
@@ -125,7 +126,7 @@ export function createOvHttp(cfg = {}, {
       const message = error?.message || String(error);
       // This module owns the controller, so it says a timeout was a timeout
       // rather than leaving callers to guess it from whatever fetch threw.
-      const failure = timedOut
+      const failure = timedOut || init.signal?.aborted
         ? { name: "AbortError", aborted: true, message }
         : { message };
       return { ok: false, status: 0, result: null, error: failure };

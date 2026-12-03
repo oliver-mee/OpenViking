@@ -92,6 +92,7 @@ export const KNOBS = [
   // 0 keeps the built-in default, which outlasts the server's rewrite fuse.
   { name: "recallContextTimeoutMs", type: "int", default: 0, min: 0, max: 600000, env: "OPENVIKING_RECALL_CONTEXT_TIMEOUT_MS", capability: "recall" },
   { name: "logRankingDetails", type: "bool", default: false, env: "OPENVIKING_LOG_RANKING_DETAILS", capability: "recall" },
+  { name: "recallWaitMs", type: "int", default: 5000, min: 0, max: 60000, env: "OPENVIKING_RECALL_WAIT_MS", capability: "recall" },
   { name: "recallLedger", type: "bool", default: true, env: "OPENVIKING_RECALL_LEDGER", capability: "recall" },
   { name: "recallQueryFilters", type: "list", default: [], env: "OPENVIKING_RECALL_QUERY_FILTERS", capability: "recall" },
   // Subtree URIs the recall search must never return. Without this there is no

@@ -6,6 +6,11 @@ import { createOpenVikingV2McpConfig, openVikingSkillsDir } from "./mcp-config.m
 import { createRepoContext } from "./repo-context.mjs"
 import { runStage, toolCall } from "./shared/flow/index.mjs"
 import { initLogger, log } from "./utils.mjs"
+import { createSkillExperience } from "./skill-experience.mjs"
+import { createV2Compaction } from "./v2-compaction.mjs"
+import { createV2Compressor } from "./v2-compressor.mjs"
+import { registerV2Controls } from "./v2-controls.mjs"
+import { createV2Recall } from "./v2-recall.mjs"
 
 const METADATA_KEY = "openviking"
 // Where the 0.5 plugin kept its capture cursor; read until the flow stores its own.
@@ -27,7 +32,32 @@ export async function startV2Plugin(ctx, { pluginRoot }) {
   }
   const host = createOpencodeHost({ dataDir, mcpEnabled: config.mcp.enabled })
   const repoContext = createRepoContext({ config })
+  const controller = new AbortController()
+  const compressor = createV2Compressor(ctx, config, { signal: controller.signal, dataDir })
+  const skillExperience = createSkillExperience({ config, directory })
+  const recall = createV2Recall({
+    ctx,
+    config,
+    async prepare(event, { deadline, signal }) {
+      const outcome = {}
+      const payload = await payloadFor(event.sessionID, {
+        messageID: event.messageID,
+        prompt: event.prompt?.text,
+        deferredPrompt: true,
+        createCompressor: compressor && (() => compressor.forSession(event.sessionID, { deadline, signal })),
+        digestCachePath: compressor?.cachePath(event.sessionID),
+      })
+      const { context } = await runStage(host, "prompt", payload, { cfg: config, outcome, signal })
+      return { context, startContext: outcome.startContext }
+    },
+  })
+  const compaction = createV2Compaction(ctx, config, null, {
+    signal: controller.signal,
+    captureAndCommit: (sessionID, _expected, signal) => commitCurrent(sessionID, signal),
+  })
+
   const sessions = new Map()
+  const captureTasks = new Map()
   // Sessions seen and not yet ended, ended on dispose.
   const live = new Set()
 
@@ -55,16 +85,40 @@ export async function startV2Plugin(ctx, { pluginRoot }) {
     return { sessionID, parentID, directory, ...extra }
   }
 
-  async function captureStage(event, sessionID) {
+  function captureStage(event, sessionID, options) {
+    const before = captureTasks.get(sessionID) ?? Promise.resolve()
+    const task = before.catch(() => {}).then(() => captureContext(event, sessionID, options))
+    captureTasks.set(sessionID, task)
+    return task.finally(() => {
+      if (captureTasks.get(sessionID) === task) captureTasks.delete(sessionID)
+    })
+  }
+
+  async function captureContext(event, sessionID, { signal, outcome } = {}) {
+    signal?.throwIfAborted()
     let messages = []
     try {
-      const context = await ctx.session.context({ sessionID })
-      if (Array.isArray(context)) messages = context
+      const context = await ctx.session.context({ sessionID }, { signal })
+      if (Array.isArray(context) || event === "session.commit") messages = context
     } catch (error) {
+      if (event === "session.commit") throw error
       logHookError(`${event}.context`, error)
     }
+    if (event === "session.commit" && !Array.isArray(messages)) throw new Error("Cannot read the current OpenCode session")
+    signal?.throwIfAborted()
     const storedCursor = await storage("get", sessionID)
-    await runStage(host, event, await payloadFor(sessionID, { messages, storedCursor }), { cfg: config })
+    await runStage(host, event, await payloadFor(sessionID, { messages, storedCursor }), { cfg: config, signal, outcome })
+  }
+
+  async function commitCurrent(sessionID, signal) {
+    const outcome = {}
+    await captureStage("session.commit", sessionID, { signal, outcome })
+    const response = outcome.commitResult
+    return {
+      status: outcome.commitStatus || (outcome.skip ? "disabled" : "capture_failed"),
+      result: response?.result,
+      traceId: response?.traceId ?? response?.result?.trace_id,
+    }
   }
 
   async function storage(op, sessionID) {
@@ -77,6 +131,8 @@ export async function startV2Plugin(ctx, { pluginRoot }) {
       return undefined
     }
   }
+
+  await registerV2Controls(ctx, config, { pluginRoot, commitCurrent })
 
   if (config.mcp.enabled && ctx?.mcp?.transform) {
     let registered = false
@@ -115,6 +171,7 @@ export async function startV2Plugin(ctx, { pluginRoot }) {
         if (event?.status !== "completed") return
         const { notice } = toolCall(host, { sessionID: event.sessionID, tool: event.tool, input: event.input }, "execute.before")
         if (notice) appendToolResultText(event.result, notice)
+        await skillExperience.after(event)
       } catch (error) {
         logHookError("tool.execute.after", error)
       }
@@ -122,21 +179,11 @@ export async function startV2Plugin(ctx, { pluginRoot }) {
   }
 
   if (ctx?.session?.hook) {
-    await ctx.session.hook("prompt", async (event) => {
-      try {
-        if (!event?.sessionID || !event?.messageID) return
-        const payload = await payloadFor(event.sessionID, { messageID: event.messageID, prompt: event.prompt?.text })
-        const { context } = await runStage(host, "prompt", payload, { cfg: config })
-        if (!context) return
-        event.metadata = event.metadata && typeof event.metadata === "object" ? event.metadata : {}
-        event.metadata[METADATA_KEY] = { context: [context] }
-      } catch (error) {
-        logHookError("session.prompt", error)
-      }
-    })
+    await ctx.session.hook("prompt", recall.prefetch)
 
     await ctx.session.hook("context", async (event) => {
       try {
+        await recall.inject(event)
         injectV2Context(event, repoContext)
       } catch (error) {
         logHookError("session.context", error)
@@ -146,6 +193,7 @@ export async function startV2Plugin(ctx, { pluginRoot }) {
     await ctx.session.hook("compaction", async (event) => {
       try {
         // context() drops the old transcript as soon as compaction completes.
+        if (compaction.enabledFor(event)) await compaction.assist(event)
         await captureStage("compaction", event.sessionID)
       } catch (error) {
         logHookError("session.compaction", error)
@@ -155,7 +203,6 @@ export async function startV2Plugin(ctx, { pluginRoot }) {
 
   repoContext.refreshRepos({ force: true }).catch(() => {})
 
-  const controller = new AbortController()
   let eventTask = Promise.resolve()
   if (ctx?.event?.subscribe) {
     eventTask = consumeEvents(ctx, controller.signal, async (event) => {
@@ -164,6 +211,12 @@ export async function startV2Plugin(ctx, { pluginRoot }) {
       const ended = EXECUTION_ENDS.has(event.type)
       if (!ended && event.type !== "session.created" && event.type !== "session.deleted") return
       if (!(await ownsSession(event, sessionID))) return
+      if (event.type === "session.deleted" || event.type === "session.execution.interrupted") {
+        compaction.cancel(sessionID)
+        skillExperience.forget(sessionID)
+        compressor?.cancel(sessionID)
+        recall.interrupt(sessionID)
+      }
       if (event.type === "session.execution.failed") {
         log("WARN", "v2", "OpenCode v2 execution failed", {
           opencode_session: sessionID,
@@ -180,6 +233,7 @@ export async function startV2Plugin(ctx, { pluginRoot }) {
         sessions.delete(sessionID)
         live.delete(sessionID)
         await storage("remove", sessionID)
+        await recall.forget(sessionID)
       }
     })
   }
@@ -188,16 +242,23 @@ export async function startV2Plugin(ctx, { pluginRoot }) {
   // execution events have no envelope location, so ownership comes from the
   // session itself. An unresolvable session is handled rather than dropped.
   async function ownsSession(event, sessionID) {
+    if (event.type === "session.created") {
+      return sameLocation((await sessionInfo(sessionID, event)).location, ctx.location)
+    }
     if (event.location) return sameLocation(event.location, ctx.location)
-    if (event.type === "session.deleted" && !sessions.has(sessionID)) return true
+    if (event.type === "session.deleted" && !sessions.has(sessionID)) return live.has(sessionID)
     const info = await sessionInfo(sessionID, event)
     return sameLocation(info.location, ctx.location)
   }
 
   return async () => {
     controller.abort()
+    skillExperience.dispose()
+    await recall.dispose()
     await eventTask.catch((error) => logHookError("plugin.cleanup", error))
     for (const sessionID of live) {
+      const { location } = await sessionInfo(sessionID)
+      if (!sameLocation(location, ctx.location)) continue
       await captureStage("session.deleted", sessionID).catch((error) => logHookError("plugin.cleanup", error))
     }
     live.clear()

@@ -56,7 +56,7 @@ test("the Codex manifest points hooks, MCP and assets at hosts/codex, skills at 
     assert.ok(existsSync(fromManifest(rel)), rel);
   }
   for (const skill of ["openviking-memory", "openviking-skills", "ov-experience-memory", "openviking-rule-search", "ov-memory-doctor"]) {
-    assert.ok(existsSync(join(fromManifest(manifest.skills), skill, "SKILL.md")), skill);
+    assert.equal(existsSync(join(fromManifest(manifest.skills), skill, "SKILL.md")), skill === "ov-memory-doctor", skill);
   }
 });
 
@@ -102,7 +102,7 @@ test("the proxy fills session_history's session from the call's _meta.sessionId"
 test("the packaged skills shared with examples/skills stay byte-identical", () => {
   for (const skill of ["ov-experience-memory", "openviking-skills"]) {
     assert.equal(
-      readFileSync(join(fromManifest(manifest.skills), skill, "SKILL.md"), "utf-8"),
+      readFileSync(join(pluginDir, "host-skills", skill, "SKILL.md"), "utf-8"),
       readFileSync(join(repoRoot, "examples", "skills", skill, "SKILL.md"), "utf-8"),
       skill,
     );
