@@ -159,7 +159,7 @@ async def test_http_protocol_discovery_skills_and_parent_directory_state(
             assert client.initialize_result.protocol_version == version
 
         tools = await client.list_tools()
-        assert len(tools) == 29
+        assert len(tools) == 30
         assert {"list_resources", "read_resource", "list_users", "list_groups"} <= {
             tool.name for tool in tools
         }

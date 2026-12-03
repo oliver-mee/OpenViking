@@ -9,6 +9,6 @@ export function runStage(
   host: Host,
   event: string,
   payload?: Record<string, any>,
-  options?: { detached?: boolean; cfg?: Record<string, any>; outcome?: Outcome },
+  options?: { detached?: boolean; cfg?: Record<string, any>; outcome?: Outcome; signal?: AbortSignal },
 ): Promise<Output>;
 export function toolCall(host: Host, payload: Record<string, any>, event?: string): Output;

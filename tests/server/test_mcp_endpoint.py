@@ -2741,7 +2741,7 @@ async def test_tree_include_abstract_skips_not_ready_placeholders(service):
 
 
 async def test_privacy_upsert_description_is_a_label_shown_by_the_tree(service):
-    from mcp.server.fastmcp.exceptions import ToolError
+    from fastmcp.exceptions import ToolError
 
     privacy = service.privacy_configs
     tools = {tool.name: tool for tool in await list_fastmcp_tools(mcp_endpoint.mcp)}

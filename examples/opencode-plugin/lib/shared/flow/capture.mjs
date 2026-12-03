@@ -15,7 +15,7 @@ import {
   writeHookState,
 } from "../agent-hook-runtime.mjs";
 import { buildCaptureMessage, hasCaptureTrigger, isCaptureEnabled } from "../capture-utils.mjs";
-import { hasPendingWrites } from "../pending-queue.mjs";
+import { hasPendingSessionWrites } from "../pending-queue.mjs";
 import { isAuthFailure } from "../retryable.mjs";
 import { commitWhenDue } from "./commit.mjs";
 import { appendNote, clearNotes, readNotes } from "./notes.mjs";
@@ -163,7 +163,7 @@ export async function capture(ctx) {
   }
   const done = await withAgentHookLock(host.id, ctx.stateKey, async (stateFile) => {
     ctx.signal?.throwIfAborted();
-    if (ctx.stage === "explicitCommit" && await hasPendingWrites(ctx.sessionId)) {
+    if (ctx.stage === "explicitCommit" && await hasPendingSessionWrites(ctx.sessionId)) {
       ctx.outcome.commitStatus = "pending_capture";
       return true;
     }

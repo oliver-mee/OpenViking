@@ -23,8 +23,8 @@ from openviking.session import history
 from openviking.utils.token_estimation import estimate_text_tokens
 from openviking_cli.exceptions import ResourceExhaustedError
 from openviking_cli.session.user_id import UserIdentifier
-from tests.utils.fastmcp_contract import list_tools as list_fastmcp_tools
 from tests.utils.fastmcp_contract import call_tool as call_fastmcp_tool
+from tests.utils.fastmcp_contract import list_tools as list_fastmcp_tools
 
 CTX = RequestContext(user=UserIdentifier.the_default_user("test_user"), role=Role.ROOT)
 SID = "hist-e2e"

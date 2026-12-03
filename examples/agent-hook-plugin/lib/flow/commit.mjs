@@ -7,7 +7,7 @@
  */
 
 import { commitAgentSession } from "../agent-hook-runtime.mjs";
-import { commitSession, hasPendingWrites } from "../pending-queue.mjs";
+import { commitSession, hasPendingSessionWrites } from "../pending-queue.mjs";
 
 // The shortest idle timeout the server accepts; 0 turns the idle commit off.
 const MIN_IDLE_COMMIT_SECONDS = 300;
@@ -40,7 +40,7 @@ export async function commitWhenDue(ctx, state, { boundary, sent, captured }) {
   const next = { capturedSinceCommit: Number(state.capturedSinceCommit || 0) + captured };
   if (boundary === "explicit") {
     ctx.signal?.throwIfAborted();
-    if (await hasPendingWrites(sessionId)) {
+    if (await hasPendingSessionWrites(sessionId)) {
       ctx.outcome.commitStatus = "pending_capture";
     } else if (ctx.outcome.capture?.held || ctx.outcome.capture?.failed) {
       ctx.outcome.commitStatus = "capture_failed";
@@ -51,7 +51,10 @@ export async function commitWhenDue(ctx, state, { boundary, sent, captured }) {
       const result = await commitSession(fetchJSON, sessionId, COMMIT_BODY, { queue: false, log });
       ctx.outcome.commitResult = result;
       ctx.outcome.commitStatus = result.ok ? "accepted" : result.status === 404 ? "not_found" : "failed";
-      if (result.ok) next.capturedSinceCommit = 0;
+      if (result.ok) {
+        next.capturedSinceCommit = 0;
+        next.lastCommitAcceptedAt = Date.now();
+      }
     }
     return next;
   }
@@ -59,7 +62,10 @@ export async function commitWhenDue(ctx, state, { boundary, sent, captured }) {
     if (next.capturedSinceCommit > 0 && (boundary !== "compact" || cfg.autoCommitOnCompact !== false)) {
       const committed = await commitAgentSession(fetchJSON, sessionId, log, COMMIT_BODY);
       if (committed.ok || committed.pendingQueued) next.capturedSinceCommit = 0;
-      if (committed.ok) ctx.outcome.committed = true;
+      if (committed.ok) {
+        ctx.outcome.committed = true;
+        next.lastCommitAcceptedAt = Date.now();
+      }
     }
     return next;
   }

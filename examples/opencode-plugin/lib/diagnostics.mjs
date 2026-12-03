@@ -3,6 +3,8 @@ import { join } from "node:path"
 import { parseExtraHeaders } from "./shared/mcp-proxy-config.mjs"
 import { resolveDataDir } from "./config.mjs"
 import { isCaptureEnabled } from "./shared/capture-utils.mjs"
+import { readCaptureActivity } from "./shared/agent-hook-runtime.mjs"
+import { listPending } from "./shared/pending-queue.mjs"
 import { assessProbes, createReport, describeApiKey, probeOpenViking } from "./shared/doctor-core.mjs"
 
 export const BUNDLED_SKILLS = ["openviking-memory", "openviking-skills", "ov-experience-memory", "openviking-rule-search"]
@@ -103,6 +105,11 @@ export function sanitizeDiagnosticText(config, text) {
 async function inspectCapture(config, pluginRoot, signal) {
   if (!isCaptureEnabled(config)) return { state: "disabled" }
   try {
+    const activity = await readCaptureActivity("opencode", signal)
+    const pending = await listPending({ recover: false })
+    const pendingMessages = pending.filter(({ entry }) =>
+      entry.type === "addMessage" && entry.sessionId?.startsWith("oc-")).length
+    if (activity.sessions || pendingMessages) return { state: "ok", ...activity, pendingMessages }
     const data = JSON.parse(await readFile(join(resolveDataDir(pluginRoot, config), "openviking-session-state.json"), { encoding: "utf8", signal }))
     const sessions = Object.values(data.sessions || {})
     return { state: "ok", sessions: sessions.length,

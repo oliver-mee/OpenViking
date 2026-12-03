@@ -816,7 +816,7 @@ export function checkWorkspace(report, { cwd = process.cwd(), env = process.env,
   const foundBy = rootKind === "git" ? git.kind : `${TEAM_FILE}${git ? ` inside ${git.kind}` : ""}`;
   report.ok(`workspace  ${homeShort(root)}  ← ${foundBy}`);
 
-  const resolved = resolveWorkspaceSettings(cwd, env, { clientVersion });
+  const resolved = resolveWorkspaceSettings(cwd, env, { clientVersion, readOnly: true });
   summary.settings = resolved.settings;
   summary.provenance = resolved.provenance;
   const identity = resolveWorkspaceIdentity({ cwd, env, cache: false });
@@ -1278,7 +1278,7 @@ export function reportCredentials(report, cfg, sources, { account = "", user = "
 
 /** The peer this directory sends, where it came from, and what it costs when there is none. */
 export function reportPeer(report, cfg, { cwd = process.cwd() } = {}) {
-  const peer = resolveEffectivePeerId({ cfg, cwd });
+  const peer = resolveEffectivePeerId({ cfg, cwd, identity: resolveWorkspaceIdentity({ cwd, cache: false }) });
   report.info(`peer     ${peer.peerId || "(none)"}  ← ${peer.source} (${peer.origin})`);
   if (peer.origin === "unresolved") {
     report.info(

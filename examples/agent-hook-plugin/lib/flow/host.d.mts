@@ -132,12 +132,16 @@ export interface Outcome {
   skip?: string;
   /** The context the event answered with. */
   context?: string;
+  /** Profile, archive or pointer content that a later prompt can still use. */
+  startContext?: string;
   /** What the recall core reported for a prompt, and how long the search took. */
   recall?: { stage: string; contentCount?: number; hintCount?: number; budgetUsed?: number; latencyMs: number };
   /** Messages of a capture: sent, queued offline, refused, and held for the next capture. */
   capture?: { sent: number; queued: number; failed: number; held: number };
   /** The event committed the session. */
   committed?: boolean;
+  commitStatus?: string;
+  commitResult?: unknown;
 }
 
 /** What an event's stage works with; `observe` gets the same. */
@@ -151,6 +155,7 @@ export interface EventContext {
   /** The host's id for the session, and the OpenViking session it is captured into. */
   nativeSessionId: string;
   sessionId: string;
+  signal?: AbortSignal;
   fetchJSON: (path: string, init?: object, options?: object) => Promise<any>;
   log: (stage: string, data?: unknown) => void;
 }

@@ -1,6 +1,6 @@
 // GENERATED FROM examples/agent-hook-plugin/lib. DO NOT EDIT.
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -202,6 +202,27 @@ export async function readHookState(clientId, nativeSessionId) {
   } catch {
     return {};
   }
+}
+
+/** Summarize capture state without creating state directories or taking locks. */
+export async function readCaptureActivity(clientId, signal) {
+  const dir = dirname(statePath(clientId, ""));
+  const files = await readdir(dir, { withFileTypes: true }).catch((error) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  const activity = { sessions: 0, lastActivityAt: 0, lastCommitAcceptedAt: 0 };
+  for (const file of files) {
+    if (!file.isFile() || !file.name.endsWith(".json")) continue;
+    signal?.throwIfAborted();
+    const path = join(dir, file.name);
+    const body = JSON.parse(await readFile(path, { encoding: "utf8", signal }));
+    if (!body.cursor) continue;
+    activity.sessions += 1;
+    activity.lastActivityAt = Math.max(activity.lastActivityAt, (await stat(path)).mtimeMs);
+    activity.lastCommitAcceptedAt = Math.max(activity.lastCommitAcceptedAt, Number(body.lastCommitAcceptedAt) || 0);
+  }
+  return activity;
 }
 
 export async function writeHookState(clientId, nativeSessionId, value) {
