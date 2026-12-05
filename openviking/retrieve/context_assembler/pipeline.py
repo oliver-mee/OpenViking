@@ -133,8 +133,9 @@ async def _assemble_context(
         if needs_session
         else None
     )
-    if session and session.meta.harness:
-        audit_context(harness=session.meta.harness)
+    harness = getattr(getattr(session, "meta", None), "harness", None)
+    if harness:
+        audit_context(harness=harness)
     resolver = getattr(service, "vlm_resolver", None)
 
     if expansion_mode == "auto" and session is not None:
