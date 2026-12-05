@@ -21,6 +21,7 @@ from openviking.config.generation import get_output_language_override
 from openviking.core.context import Context
 from openviking.message import Message
 from openviking.observability.log_safety import safe_uri_for_log
+from openviking.observability.memory_audit import audit, audit_harness, audit_trace
 from openviking.observability.reporting.facts import event_context
 from openviking.server.identity import RequestContext
 from openviking.session.extraction_batch import (
@@ -580,6 +581,14 @@ class SessionCompressorV3:
                     train_result.get("memory_diff"),
                 ],
             )
+            audit(
+                "evolution.result",
+                ctx=ctx,
+                reason=train_result.get("reason"),
+                cases=train_result.get("case_count"),
+                submitted=train_result.get("submitted"),
+                failed=bool(train_result.get("error")),
+            )
             return _v3_extraction_response(
                 contexts=result.contexts,
                 train_result=train_result,
@@ -641,6 +650,14 @@ class SessionCompressorV3:
                 _applied_memory_diff(case_write),
                 train_result.get("memory_diff"),
             ],
+        )
+        audit(
+            "evolution.result",
+            ctx=ctx,
+            reason=train_result.get("reason"),
+            cases=train_result.get("case_count"),
+            submitted=train_result.get("submitted"),
+            failed=bool(train_result.get("error")),
         )
         return _v3_extraction_response(
             contexts=contexts,
@@ -848,6 +865,8 @@ class SessionCompressorV3:
                     "archive_uri": archive_uri,
                     "task_id": source_task_id,
                     "trace_id": tracer.get_trace_id(),
+                    "audit_trace_id": audit_trace(),
+                    "audit_harness": audit_harness(),
                     "extracted_at": extracted_at,
                 },
             )

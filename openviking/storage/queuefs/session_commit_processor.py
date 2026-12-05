@@ -9,6 +9,7 @@ from openviking.observability.context import (
     bind_root_observability_context,
     reset_root_observability_context,
 )
+from openviking.observability.memory_audit import audit_scope
 from openviking.server.identity import RequestContext, Role
 from openviking.service.task_tracker import get_task_tracker
 from openviking.service.task_work_index import bind_task_context_from_message
@@ -47,7 +48,13 @@ class SessionCommitProcessor(DequeueHandlerBase):
         # "__unknown__" (mirrors SemanticProcessor.on_dequeue). Restore the
         # worker's previous context when processing finishes.
         with bind_task_context_from_message(msg.to_dict()):
-            return await self._process_bound(msg, ctx)
+            with audit_scope(
+                session_id=msg.session_id,
+                trace_id=msg.audit_trace_id or msg.task_id,
+                harness=msg.audit_harness,
+                peer=msg.audit_peer,
+            ):
+                return await self._process_bound(msg, ctx)
 
     async def _process_bound(self, msg: SessionCommitMsg, ctx: RequestContext) -> bool:
         root_attrs = create_root_span_attributes(

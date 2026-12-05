@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Dict, List, Literal, Optional, Union
 
 from openviking.models.model_error import chat_finish_error, model_error_kind
+from openviking.observability.memory_audit import audit
 from openviking.telemetry import tracer
 from openviking.utils.exceptions import AllCredentialsFailedError
 from openviking.utils.model_retry import (
@@ -275,6 +276,17 @@ class VLMBase(ABC):
             prompt_tokens=prompt_tokens or 0,
             completion_tokens=completion_tokens or 0,
         )
+        audit(
+            "model.call",
+            route=provider,
+            model=model_name,
+            latency_ms=round(duration_seconds * 1000, 2),
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            cached_tokens=prompt_cached_tokens,
+            reasoning_tokens=completion_reasoning_tokens,
+            error_code=_usage_error_code.get(),
+        )
         # Operation-level telemetry aggregation (no-op when telemetry is disabled).
         try:
             from openviking.telemetry import get_current_telemetry, get_current_telemetry_stage
@@ -325,6 +337,15 @@ class VLMBase(ABC):
 
     def record_failed_call(self, *, duration_seconds: float, error: Exception) -> None:
         """Record one failed provider request attempt without token usage."""
+        audit(
+            "model.call",
+            route=self.provider,
+            model=self.model or "unknown",
+            latency_ms=round(duration_seconds * 1000, 2),
+            prompt_tokens=None,
+            completion_tokens=None,
+            error_code=extract_metric_error_code(error),
+        )
         try:
             from openviking.metrics.datasources import VLMEventDataSource
             from openviking.observability.context import get_root_observability_context

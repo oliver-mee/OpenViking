@@ -33,6 +33,7 @@ from openviking.core.namespace_policy import (
 from openviking.core.path_variables import resolve_path_variables
 from openviking.core.uri_validation import validate_request_viking_uri
 from openviking.observability.log_safety import safe_uri_for_log
+from openviking.observability.memory_audit import audit, audit_uri, destination_for_uri
 from openviking.privacy.restore import PrivacyRestorer
 from openviking.privacy.sanitizer import PrivacySanitizer
 from openviking.privacy.service import UserPrivacyConfigService
@@ -692,11 +693,16 @@ class FSService:
         wait: bool = False,
     ) -> Optional[Dict[str, Any]]:
         async def execute() -> Optional[Dict[str, Any]]:
-            return await self._rm(
-                uri,
-                ctx,
+            result = await self._rm(uri, ctx, recursive=recursive)
+            audit(
+                "content.mutation",
+                ctx=ctx,
+                operation="delete",
+                uri=audit_uri(uri),
+                destination=destination_for_uri(uri),
                 recursive=recursive,
             )
+            return result
 
         result, _task_id = await run_tracked_operation(
             "fs_rm",
@@ -1788,7 +1794,15 @@ class FSService:
             resolve_conflicts=resolve_conflicts,
             defer_processing=defer_processing,
         )
-        return await write()
+        result = await write()
+        audit(
+            "content.mutation",
+            ctx=ctx,
+            operation=mode,
+            uri=audit_uri(uri),
+            destination=destination_for_uri(uri),
+        )
+        return result
 
     async def batch_write(
         self,

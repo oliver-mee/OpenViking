@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from openviking.core.namespace import canonical_session_uri
 from openviking.observability.log_safety import short_hash
+from openviking.observability.memory_audit import audit_harness
 from openviking.privacy.sanitizer import PrivacySanitizer
 from openviking.privacy.service import UserPrivacyConfigService
 from openviking.server.config import ToolOutputExternalizationConfig
@@ -297,6 +298,7 @@ class SessionService:
         self._record_lifecycle_metric("create", "attempt")
         try:
             session = self.session(ctx, session_id)
+            session.meta.harness = audit_harness()
             if memory_policy is not None:
                 policy = MemoryPolicy.from_dict(memory_policy)
                 policy.validate_memory_types(
@@ -341,6 +343,7 @@ class SessionService:
             if not auto_create:
                 raise NotFoundError(session_id, "session")
             session.meta.auto_commit_policy = self._new_session_auto_commit_policy()
+            session.meta.harness = audit_harness()
             await session.ensure_exists()
         return session
 

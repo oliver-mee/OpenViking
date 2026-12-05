@@ -17,6 +17,7 @@ from typing import Any, Optional
 from openviking.core.namespace import classify_uri, uri_parts
 from openviking.core.path_variables import resolve_path_variables
 from openviking.core.uri_validation import validate_request_viking_uri
+from openviking.observability.memory_audit import audit, audit_scope, audit_uri
 from openviking.server.identity import RequestContext
 from openviking.service.compile_targets import commit_snapshot
 from openviking.service.fs_service import FSService
@@ -251,7 +252,17 @@ class MemoryCompileRunner:
             root_attrs.user_id = ctx.user.user_id
             root_token = bind_root_observability_context(root_attrs)
         try:
-            with tracer.start_as_current_span(name="compile.memory.consolidate"):
+            with (
+                audit_scope(trace_id=task_id, peer=peer_id, harness="compile"),
+                tracer.start_as_current_span(name="compile.memory.consolidate"),
+            ):
+                audit(
+                    "consolidation.start",
+                    ctx=ctx,
+                    task_id=task_id,
+                    uri=audit_uri(target),
+                    memory_type=memory_type,
+                )
                 trace_id = tracer.get_trace_id() or ""
                 await tracker.start(
                     task_id,
@@ -274,6 +285,16 @@ class MemoryCompileRunner:
                         instruction=instruction,
                         ctx=ctx,
                     )
+                audit(
+                    "consolidation.result",
+                    ctx=ctx,
+                    task_id=task_id,
+                    uri=audit_uri(target),
+                    adds=result["total_adds"],
+                    updates=result["total_updates"],
+                    deletes=result["total_deletes"],
+                    errors=len(result["errors"]),
+                )
                 result = {"to": target, "skill": "memory", "trace_id": trace_id, **result}
                 if result["errors"]:
                     if not any(result[key] for key in ("adds", "updates", "deletes")):

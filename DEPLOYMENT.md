@@ -17,7 +17,7 @@ Build from a clean archive of the release tag. OpenViking's SCM tag parser only
 accepts numeric upstream tags, so set the fork package version explicitly:
 
 ```bash
-fork_version=0.5.7+ome.1
+fork_version=0.5.7+ome.2
 SETUPTOOLS_SCM_PRETEND_VERSION="$fork_version" uv build --wheel
 ```
 

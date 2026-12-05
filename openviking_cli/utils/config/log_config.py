@@ -21,6 +21,10 @@ class LogConfig(BaseModel):
 
     output: str = Field(default="stdout", description="Log output: stdout, stderr, or file path")
 
+    memory_audit: bool = Field(
+        default=False, description="Emit structured memory lifecycle diagnostics at INFO"
+    )
+
     rotation: bool = Field(default=True, description="Enable log file rotation")
 
     rotation_days: int = Field(default=3, description="Number of days to retain rotated log files")

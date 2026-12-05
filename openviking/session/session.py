@@ -38,6 +38,14 @@ from openviking.core.peer_id import normalize_peer_id, safe_peer_id
 from openviking.message import Message, Part
 from openviking.message.part import TextPart, ToolPart
 from openviking.observability.log_safety import safe_uri_for_log, short_hash
+from openviking.observability.memory_audit import (
+    audit,
+    audit_enabled,
+    audit_harness,
+    audit_messages,
+    audit_trace,
+    audit_uri,
+)
 from openviking.privacy.sanitizer import PrivacySanitizer
 from openviking.privacy.service import UserPrivacyConfigService
 from openviking.privacy.session_extractor import extract_and_store_session_privacy
@@ -339,6 +347,7 @@ class SessionMeta:
     updated_at: str = ""
     created_by_account_id: str = ""
     created_by_user_id: str = ""
+    harness: Optional[str] = None
     message_count: int = 0
     total_message_count: Optional[int] = 0
     commit_count: int = 0
@@ -419,6 +428,8 @@ class SessionMeta:
             "last_auto_commit_at": self.last_auto_commit_at,
             "last_idle_commit_accepted_at": self.last_idle_commit_accepted_at,
         }
+        if self.harness is not None:
+            data["harness"] = self.harness
         if self.total_message_count is not None:
             data["total_message_count"] = self.total_message_count
         if self.event_search_tags is not None:
@@ -445,6 +456,7 @@ class SessionMeta:
             created_by_account_id=data.get("created_by_account_id", "")
             or data.get("account_id", ""),
             created_by_user_id=data.get("created_by_user_id", ""),
+            harness=data.get("harness"),
             message_count=data.get("message_count", 0),
             total_message_count=data.get("total_message_count"),
             commit_count=data.get("commit_count", 0),
@@ -929,6 +941,7 @@ class Session:
         async with self._state_lock("messages.jsonl", ".meta.json") as lease:
             content = await self._reload()
             await self._apply_appended_messages_to_state(messages)
+            self._meta.harness = self._meta.harness or audit_harness()
             batch_content = "".join(message.to_jsonl() + "\n" for message in messages)
             # Payloads are already protected. Bytes bypass the generic sanitizer
             # so it cannot rewrite JSON keys or identity fields.
@@ -940,6 +953,13 @@ class Session:
                 lease_ref=lease,
             )
             await self._save_meta(lease_ref=lease)
+            audit_messages(
+                "capture",
+                messages,
+                ctx=self.ctx,
+                session_id=self.session_id,
+                harness=self._meta.harness,
+            )
             self._loaded = True
             if self._expiry_reporter is not None:
                 try:
@@ -1766,7 +1786,15 @@ class Session:
             )
             original_messages = list(self._messages)
             task_id = str(uuid4())
+            self._meta.harness = self._meta.harness or audit_harness()
+            audit_trace_id = audit_trace()
+            archive_peer = next(
+                (item.peer_id for item in reversed(messages_to_archive) if item.peer_id), None
+            )
             queue_msg = SessionCommitMsg(
+                audit_trace_id=audit_trace_id,
+                audit_harness=self._meta.harness,
+                audit_peer=archive_peer,
                 task_id=task_id,
                 session_id=self.session_id,
                 session_uri=self._session_uri,
@@ -1912,6 +1940,30 @@ class Session:
         # Lock released; Phase 1 intent, retained root, metadata and ready
         # metadata are durable before Task-store or QueueFS latency.
 
+        if audit_enabled():
+            audit_messages(
+                "commit.archive",
+                messages_to_archive,
+                ctx=self.ctx,
+                session_id=self.session_id,
+                harness=self._meta.harness,
+                trace_id=audit_trace_id,
+                peer=archive_peer,
+                task_id=task_id,
+                archive=audit_uri(archive_uri),
+            )
+            audit(
+                "evolution.decision",
+                ctx=self.ctx,
+                session_id=self.session_id,
+                harness=self._meta.harness,
+                trace_id=audit_trace_id,
+                peer=archive_peer,
+                task_id=task_id,
+                enabled=agent_evolution_enabled,
+                skip_reason=agent_memory_skip_reason,
+                memory_types=effective_memory_types,
+            )
         self._compression.original_count += len(messages_to_archive)
         logger.debug(
             "session messages archived total=%d uri=%s",

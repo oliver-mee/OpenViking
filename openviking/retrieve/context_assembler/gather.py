@@ -16,6 +16,7 @@ from openviking.core.directories import preset_directory_uris
 from openviking.core.namespace import AGENT_SKILLS_ROOT, canonical_user_root
 from openviking.core.retrieval_targets import default_target_directories
 from openviking.core.retrieval_types import SearchType
+from openviking.observability.memory_audit import audit, audit_enabled, audit_uri
 from openviking.retrieve.context_assembler.params import (
     MEMORY_CATEGORIES,
     ORIGIN_ORDER,
@@ -627,11 +628,22 @@ async def _rerank_groups(
         )
         result = RerankScores(fallback, [False] * len(unique))
 
+    emit_audit = audit_enabled()
     kept: Dict[str, Candidate] = {}
     for candidate, score, from_model in zip(unique, result.scores, result.reranked, strict=True):
         threshold = score_threshold
         if threshold is None:
             threshold = reranker.threshold if from_model else 0.0
+        if emit_audit:
+            audit(
+                "recall.rerank",
+                uri=audit_uri(candidate.uri),
+                vector_score=candidate.score,
+                score=score,
+                reranked=from_model,
+                threshold=threshold,
+                kept=score > threshold,
+            )
         if score > threshold:
             penalty = candidate.score - candidate.ranked_score
             kept[candidate.uri] = replace(candidate, score=score, ranked_score=score - penalty)

@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from openviking.models.vlm.base import ToolCall, VLMBase
 from openviking.observability.log_safety import safe_uri_for_log, short_hash
+from openviking.observability.memory_audit import audit, audit_enabled, audit_uri
 from openviking.server.identity import RequestContext
 from openviking.session.memory.agent_file import is_static_agent_memory
 from openviking.session.memory.dataclass import (
@@ -294,6 +295,16 @@ class ExtractLoop:
 
         # Pre-fetch context via provider
         tool_call_messages = await self.context_provider.prefetch()
+        if audit_enabled():
+            audit(
+                "extraction.prefetch",
+                ctx=self.ctx,
+                model=getattr(self.vlm, "model", None),
+                consolidation=bool(getattr(self.context_provider, "is_consolidation", False)),
+                count=len(self.context_provider.read_file_contents),
+            )
+            for uri in self.context_provider.read_file_contents:
+                audit("extraction.prefetch.uri", ctx=self.ctx, uri=audit_uri(uri))
         prefetch_messages = self._output_protocol.render_prefetch_messages(
             tool_call_messages, self._output_context
         )
