@@ -17,12 +17,14 @@ from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, Hashable
+from uuid import uuid4
 
 from openviking.config.generation import get_output_language_override
 from openviking.config.vlm import VLMResolver
 from openviking.core.peer_id import safe_peer_id
 from openviking.message import Message
 from openviking.observability.log_safety import short_hash
+from openviking.observability.memory_audit import audit_scope
 from openviking.server.identity import RequestContext
 from openviking.service.task_tracker_concurrency import run_to_completion
 from openviking.session.memory.dataclass import (
@@ -514,11 +516,18 @@ class StreamingMemoryUpdater:
                             )
                         )
             else:
-                apply_result = await self._apply_operations(
-                    operations=merged_operations,
-                    request=batch[0],
-                    messages=_combined_request_messages(batch),
-                )
+                metadata = batch[0].metadata if len(batch) == 1 else {}
+                with audit_scope(
+                    trace_id=metadata.get("audit_trace_id") or uuid4().hex,
+                    session_id=metadata.get("session_id"),
+                    harness=metadata.get("audit_harness"),
+                    peer=group_key.peer_id,
+                ):
+                    apply_result = await self._apply_operations(
+                        operations=merged_operations,
+                        request=batch[0],
+                        messages=_combined_request_messages(batch),
+                    )
             results.append(
                 StreamingMemoryUpdateResult(
                     operations=merged_operations,

@@ -13,6 +13,14 @@ from typing import Any, Dict, Optional
 
 from openviking.models.embedder.base import query_embed_cache_scope
 from openviking.observability.log_safety import short_hash
+from openviking.observability.memory_audit import (
+    audit,
+    audit_context,
+    audit_enabled,
+    audit_query,
+    audit_scope,
+    audit_uri,
+)
 from openviking.retrieve.context_assembler.budget import (
     oversized_abstract_needs_body,
     per_entry_cap,
@@ -35,6 +43,7 @@ from openviking.retrieve.context_assembler.tiers import needs_content, prefetch_
 from openviking.retrieve.rerank_scoring import Reranker
 from openviking.server.identity import RequestContext
 from openviking.utils.time_decay import validate_event_time_decay_request
+from openviking.utils.token_estimation import estimate_text_tokens
 from openviking_cli.exceptions import NotFoundError
 from openviking_cli.utils.logger import get_logger
 
@@ -92,6 +101,18 @@ async def assemble_context(
     params: AssembleParams,
 ) -> AssembleResult:
     """Run the full assembly pipeline for one request."""
+    with audit_scope(
+        account=ctx.account_id,
+        user=ctx.user.user_id,
+        peer=ctx.actor_peer_id,
+        session_id=params.session_id,
+    ):
+        return await _assemble_context(service=service, ctx=ctx, params=params)
+
+
+async def _assemble_context(
+    *, service: Any, ctx: RequestContext, params: AssembleParams
+) -> AssembleResult:
     validate_event_time_decay_request(params.events_time_decay_protection)
     if params.search_type == "keywords":
         if params.image_url:
@@ -112,6 +133,8 @@ async def assemble_context(
         if needs_session
         else None
     )
+    if session and session.meta.harness:
+        audit_context(harness=session.meta.harness)
     resolver = getattr(service, "vlm_resolver", None)
 
     if expansion_mode == "auto" and session is not None:
@@ -269,6 +292,26 @@ async def assemble_context(
             "turn": ledger.turn if ledger else None,
         },
     }
+    if audit_enabled():
+        audit(
+            "recall.result",
+            ctx=ctx,
+            query=audit_query(params.query),
+            scope=params.peer_scope,
+            threshold=params.score_threshold,
+            rewrite=rewrite_status,
+            candidates=len(candidates),
+            served=len(served),
+            served_tokens=estimate_text_tokens(digest or rendered)
+            if digest or rendered
+            else sum(item.tokens for item in served),
+        )
+        for query in queries:
+            audit("recall.planned_query", query=audit_query(query))
+        for item in candidates:
+            audit("recall.candidate", uri=audit_uri(item.uri), score=item.score)
+        for entry in served:
+            audit("recall.served", uri=audit_uri(entry.uri), tokens=entry.tokens)
     return AssembleResult(
         entries=plan.entries,
         rendered=rendered,

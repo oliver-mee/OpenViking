@@ -16,6 +16,12 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from openviking.observability.log_safety import safe_uri_for_log
+from openviking.observability.memory_audit import (
+    audit,
+    audit_enabled,
+    audit_uri,
+    destination_for_uri,
+)
 
 if TYPE_CHECKING:
     from openviking.session.memory.memory_isolation_handler import MemoryIsolationHandler
@@ -1011,6 +1017,44 @@ class MemoryUpdater:
                 result.add_error("unknown", ValueError(error))
             return result
 
+        if audit_enabled():
+            for op in operations.upsert_operations:
+                for uri in op.uris or [None]:
+                    ranges = op.memory_fields.get("ranges")
+                    audit(
+                        "extraction.operation",
+                        ctx=ctx,
+                        operation="edit" if op.is_edit() else "add",
+                        uri=audit_uri(uri) if uri else None,
+                        destination=destination_for_uri(uri) if uri else None,
+                        memory_type=op.memory_type,
+                        source_archive=audit_uri(op.source.archive_uri)
+                        if op.source and op.source.archive_uri
+                        else None,
+                        reason=op.resolution_skip.reason_code.value if op.resolution_skip else None,
+                        source_ranges=ranges
+                        if isinstance(ranges, str) and re.fullmatch(r"[0-9 ,\-]{1,150}", ranges)
+                        else None,
+                    )
+            for file in operations.delete_file_contents:
+                if file.uri:
+                    audit(
+                        "extraction.operation",
+                        ctx=ctx,
+                        operation="delete",
+                        uri=audit_uri(file.uri),
+                        destination=destination_for_uri(file.uri),
+                    )
+            for link in operations.resolved_links:
+                audit(
+                    "extraction.operation",
+                    ctx=ctx,
+                    operation="link",
+                    uri=audit_uri(link.from_uri),
+                    destination=destination_for_uri(link.from_uri),
+                    to=audit_uri(link.to_uri),
+                )
+
         migration_errors = self._materialize_uri_migrations(operations)
         if migration_errors:
             for source_uri, error in migration_errors:
@@ -1369,6 +1413,27 @@ class MemoryUpdater:
                 "degraded": bool(result.errors or result.skipped_operations),
             },
         )
+
+        if audit_enabled():
+            for action, uris in (
+                ("add", result.written_uris),
+                ("edit", result.edited_uris),
+                ("delete", result.deleted_uris),
+            ):
+                for uri in uris:
+                    audit(
+                        "memory.mutation",
+                        ctx=ctx,
+                        operation=action,
+                        uri=audit_uri(uri),
+                        destination=destination_for_uri(uri),
+                    )
+            audit(
+                "extraction.applied",
+                ctx=ctx,
+                failed=len(result.errors),
+                skipped=len(result.skipped_operations),
+            )
 
         changed_uris = uri_memory_type_map.keys() | deleted_uris
         if changed_uris:

@@ -32,6 +32,7 @@ from openviking.observability.http_error_context import (
     get_captured_http_error,
     reset_http_error_context,
 )
+from openviking.observability.memory_audit import audit_scope, harness_from_user_agent
 from openviking.telemetry.span_models import RootSpanAttributes, create_root_span_attributes
 from openviking_cli.utils import get_logger
 
@@ -816,7 +817,13 @@ class HTTPObservabilityMiddleware:
                     await send(message)
 
                 try:
-                    await self.app(scope, receive, send_observed)
+                    path = request.url.path.split("/")
+                    session_id = path[4] if len(path) >= 5 and path[3] == "sessions" else None
+                    with audit_scope(
+                        harness=harness_from_user_agent(request.headers.get("user-agent", "")),
+                        session_id=session_id,
+                    ):
+                        await self.app(scope, receive, send_observed)
                 except Exception as exc:
                     if response_elapsed is None:
                         # Match the outer exception renderer before publishing the

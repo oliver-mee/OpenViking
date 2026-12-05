@@ -31,4 +31,6 @@ The previous deploy tip was `3148abd9a885febf38761c86f097201ac93a0745` (base
 | `7adcb7cb2` | Port FastMCP 4.2.1 and MCP SDK 2.3, preserving upstream session history, retrieval schema and queue recovery. Regenerate the lock. |
 | `8dc23e31e`, `3148abd9a` | Keep tagged release and stable MCP proxy installation procedures. |
 
+| 0.5.7+ome.2 | Add opt-in memory lifecycle diagnostics and persist recognized native harness attribution. |
+
 Release instructions are in [DEPLOYMENT.md](DEPLOYMENT.md).

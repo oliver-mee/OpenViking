@@ -35,6 +35,9 @@ class SessionCommitMsg:
     # Version 1 snapshots explicitly encode WM. Version 0 (before default-off)
     # omitted true; only queued work, never saved user intent, inherits that value.
     memory_policy_version: int = 1
+    audit_trace_id: str | None = None
+    audit_harness: str | None = None
+    audit_peer: str | None = None
 
     @property
     def queue_group_key(self) -> str:

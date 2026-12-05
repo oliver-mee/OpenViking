@@ -19,6 +19,7 @@ from openviking.core.namespace import classify_uri, uri_parts
 from openviking.core.path_variables import resolve_path_variables
 from openviking.core.uri_validation import validate_request_viking_uri
 from openviking.observability.log_safety import short_hash
+from openviking.observability.memory_audit import audit
 from openviking.pyagfs.exceptions import AGFSInternalError
 from openviking.server.identity import RequestContext, Role
 from openviking.service.compile_targets import (
@@ -816,6 +817,13 @@ class CompileService:
         )
 
     async def on_start(self, task: TaskRecord) -> str | ExternalTaskSnapshot | None:
+        audit(
+            "compile.start",
+            account=task.account_id,
+            user=task.user_id,
+            task_id=task.task_id,
+            trace_id=task.task_id,
+        )
         if self._lifecycle is None:
             return "proceed"
         return await self._lifecycle.on_start(task)
@@ -826,6 +834,14 @@ class CompileService:
         snapshot: ExternalTaskSnapshot,
     ) -> ExternalTaskSnapshot:
         """Finalize local output and skip archival after a Runtime session 404."""
+        audit(
+            "compile.finish",
+            account=task.account_id,
+            user=task.user_id,
+            task_id=task.task_id,
+            trace_id=task.task_id,
+            status=snapshot.status,
+        )
         session_id = task.auth.get("external_task_id")
         if (
             session_id
