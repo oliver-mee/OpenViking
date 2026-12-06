@@ -32,5 +32,6 @@ The previous deploy tip was `3148abd9a885febf38761c86f097201ac93a0745` (base
 | `8dc23e31e`, `3148abd9a` | Keep tagged release and stable MCP proxy installation procedures. |
 
 | 0.5.7+ome.2 | Add opt-in memory lifecycle diagnostics and persist recognized native harness attribution. |
+| [#8961](https://github.com/volcengine/OpenViking/pull/8961) | Accept bounded native plugin identifiers in session attribution. The deploy audit path also recognizes the CLI User-Agent. |
 
 Release instructions are in [DEPLOYMENT.md](DEPLOYMENT.md).
