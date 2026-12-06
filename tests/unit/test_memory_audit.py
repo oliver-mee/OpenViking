@@ -14,7 +14,9 @@ from openviking.storage.queuefs.session_commit_msg import SessionCommitMsg
 def test_native_harness_signatures_are_bounded():
     assert harness_from_user_agent("openviking-memory-hermes/1.2.3") == "hermes"
     assert harness_from_user_agent("openviking-memory-opencode/1.0.0-ome.1") == "opencode"
-    assert harness_from_user_agent("openviking-memory-other/unknown") is None
+    assert harness_from_user_agent("openviking-memory-agent-plugins/1.2.3") == "agent_plugins"
+    assert harness_from_user_agent("openviking-cli/0.5.7") == "cli"
+    assert harness_from_user_agent(f"openviking-memory-{'a' * 33}/1") is None
     assert harness_from_user_agent("openviking-memory-hermes/1.2.3 unexpected") is None
 
 

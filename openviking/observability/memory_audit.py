@@ -12,22 +12,18 @@ from uuid import uuid4
 
 from openviking.observability.context import get_observability_context
 from openviking.observability.log_safety import safe_uri_for_log, short_hash
+from openviking.server.client_harness import client_harness_from_user_agent
 from openviking_cli.utils.logger import get_logger
 
 logger = get_logger(__name__)
 _identity = ContextVar("memory_audit_identity", default={})
-_harness_pattern = re.compile(
-    r"openviking-memory-(opencode|hermes|codex|claude(?:[_-]code)?|cursor|pi|dsh(?:-desktop)?)/"
-    r"[A-Za-z0-9._+\-]{1,80}",
-    re.IGNORECASE,
-)
 _scope_pattern = re.compile(r"viking://(?:user|agent)/[^/]+/peers/([^/]+)(?:/|$)")
 
 
 def harness_from_user_agent(value: str) -> str | None:
-    match = _harness_pattern.fullmatch(value)
-    if match:
-        return match[1].lower().replace("-", "_")
+    harness = client_harness_from_user_agent(value)
+    if harness is not None:
+        return harness
     if re.fullmatch(r"openviking-cli/[A-Za-z0-9._+\-]{1,80}", value):
         return "cli"
     return None
