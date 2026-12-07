@@ -34,4 +34,6 @@ The previous deploy tip was `3148abd9a885febf38761c86f097201ac93a0745` (base
 | 0.5.7+ome.2 | Add opt-in memory lifecycle diagnostics and persist recognized native harness attribution. |
 | [#8961](https://github.com/volcengine/OpenViking/pull/8961) | Accept bounded native plugin identifiers in session attribution. The deploy audit path also recognizes the CLI User-Agent. |
 
+| 0.5.7+ome.4 | Local-only Orca prompt attribution. Trim bounded Orca context from user capture and recall in Claude Code, Codex, OpenCode and Hermes. Preserve the owner replies carried by item mail. A weekly Orca automation checks new captures for marker drift. |
+
 Release instructions are in [DEPLOYMENT.md](DEPLOYMENT.md).

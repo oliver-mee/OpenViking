@@ -69,6 +69,7 @@ export const DATA_EXTENSION = ".json";
 // Each copy is committed; CI fails a pull request whose copy differs.
 export const DATA_TARGETS = [
   { file: "server-features.json", dir: join(ROOT, "openviking_gateway") },
+  { file: "orca-frames.json", dir: join(ROOT, "examples", "hermes-plugin") },
 ];
 
 // Skills are copied verbatim — a generated-from banner ahead of the `---`

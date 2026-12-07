@@ -1,4 +1,5 @@
 import { applyInputFilters, compileInputFilters } from "./input-filters.mjs";
+import { stripOrcaInput } from "./orca-input.mjs";
 
 const TEXT_BLOCK_TYPES = new Set(["text", "input_text", "output_text"]);
 const TOOL_CALL_TYPES = new Set([
@@ -550,6 +551,11 @@ export function buildCaptureMessage(payload, role, cfg = {}, { toolNameById = {}
     if (text) parts = [{ type: "text", text }];
   }
   if (userOnly) parts = parts.filter((part) => part?.type === "text");
+  // Keep host cursors based on the original transcript, including messages
+  // consisting entirely of injected text.
+  if (cfg.orcaInputFilter && role === "user") parts = parts.map((part) => part.type === "text"
+    ? { ...part, text: stripOrcaInput(part.text) }
+    : part);
   const shaped = shapeCaptureParts(parts, wireRole, cfg).parts;
   return shaped.length ? { role: wireRole, parts: shaped } : null;
 }

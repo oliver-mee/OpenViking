@@ -93,6 +93,25 @@ ExecStart=%h/.local/bin/openviking-server --with-bot
 - Verify fresh skill discovery, plugin version and MCP registration. Existing
   sessions may retain loaded prose; do not interrupt them merely to refresh it.
 
+### Orca prompt attribution
+
+Release `ome-0.5.7-4` updates the client bundles and leaves the server on its
+existing release. Use the tagged Hermes provider directory
+`examples/hermes-plugin`, including its generated `orca-frames.json`.
+Capture uses the original transcript for cursors and the stripped user message
+for writes. Prompt recall uses the same rules before querying the server.
+
+The four adapters use the frame recognizer wherever the exact format appears.
+Hermes does not receive a reliable bot workspace for a shared gateway's native
+chat. Exact bounds provide the same protection across all four adapters.
+Markdown code examples, truncated frames, and unfenced SOUL.md updates whose
+body cannot be confirmed against a local bot file stay intact.
+
+The weekly Orca automation runs `scripts/orca-capture-drift.py` as a precheck on
+omevps. It reads the local AGFS account's current and archived messages and uses
+peer IDs from the bot home configs. The latest receipt contains counts only.
+Any increase for a bot peer wakes Leonard to report the counts in Orca.
+
 ## Rollback
 
 Stop the service, restore the prior uv tool environment and client plugin
