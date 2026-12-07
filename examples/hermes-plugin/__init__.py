@@ -44,6 +44,7 @@ from tools.registry import tool_error
 from utils import atomic_json_write, env_var_enabled
 
 from . import quick_local
+from .orca_input import strip_orca_input
 
 try:
     from agent.message_content import flatten_message_text
@@ -2133,7 +2134,7 @@ class OpenVikingMemoryProvider(MemoryProvider):
 
     def prefetch(self, query: str, *, session_id: str = "") -> str:
         """Session-start memory block (once per session) + query recall."""
-        query_text = _derive_openviking_user_text(query).strip()
+        query_text = strip_orca_input(_derive_openviking_user_text(query)).strip()
         if not self._ensure_client():
             return ""
         effective_session_id = str(session_id or self._session_id or "").strip()
@@ -2704,6 +2705,8 @@ class OpenVikingMemoryProvider(MemoryProvider):
                 continue
             flush_tool_parts()
             text = _message_text(message.get("content"))
+            if role == "user":
+                text = strip_orca_input(text)
             parts: List[Dict[str, Any]] = [{"type": "text", "text": text}] if text else []
             if role == "assistant":
                 for tool_call in message.get("tool_calls") or []:

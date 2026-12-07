@@ -8,6 +8,7 @@ import { createLogger } from "./debug-log.mjs";
 import { sendSessionMessages } from "./batch-send.mjs";
 import { createOvHttp } from "./ov-http.mjs";
 import { applyInputFilters, compileInputFilters } from "./input-filters.mjs";
+import { stripOrcaInput } from "./orca-input.mjs";
 import { commitSession, enqueue, replayPending } from "./pending-queue.mjs";
 import { buildProfileBlock } from "./profile-inject.mjs";
 import { buildRecallBlockDetailed, isRecallEnabled } from "./recall-core.mjs";
@@ -359,7 +360,9 @@ export async function replayAgentPending(fetchJSON, log = () => {}, options = {}
  * `minQueryLength`.
  */
 export function recallQuery(cfg, prompt, log = () => {}) {
-  let query = String(prompt || "").trim();
+  const raw = String(prompt || "");
+  let query = (cfg.orcaInputFilter ? stripOrcaInput(raw) : raw).trim();
+  if (cfg.orcaInputFilter && raw && !query) return "";
   const filters = compileInputFilters(cfg.recallQueryFilters);
   if (filters.errors.length) log("query_filter_errors", filters.errors);
   if (filters.rules.length) {

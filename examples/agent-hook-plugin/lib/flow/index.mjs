@@ -89,7 +89,12 @@ export async function runStage(host, event, payload = {}, { detached = false, cf
 
   const read = host.read(event, payload, { text: transcriptReader(host) }) || {};
   const cwd = read.cwd || resolveAgentCwd(payload);
-  const cfg = given || loadAgentHookConfig(host.id, cwd, host.config);
+  const resolved = given || loadAgentHookConfig(host.id, cwd, host.config);
+  // Native Orca chat payloads use these adapters. Hermes applies the same
+  // grammar in its own provider, which has no reliable per-chat working dir.
+  const cfg = ["claude-code", "codex", "opencode"].includes(host.id)
+    ? { ...resolved, orcaInputFilter: true }
+    : resolved;
   const { log, logError } = createAgentLogger(host.id, event, cfg);
   const nativeId = nativeSessionId(host, event, payload, read);
   const child = String(read.child || "");
