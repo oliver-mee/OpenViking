@@ -398,6 +398,16 @@ class VLMBase(ABC):
             tracer.info(f"response.usage={usage}")
             prompt_details = getattr(usage, "prompt_tokens_details", None)
             completion_details = getattr(usage, "completion_tokens_details", None)
+            cached_tokens = (
+                prompt_details.get("cached_tokens")
+                if isinstance(prompt_details, dict)
+                else getattr(prompt_details, "cached_tokens", None)
+            )
+            reasoning_tokens = (
+                completion_details.get("reasoning_tokens")
+                if isinstance(completion_details, dict)
+                else getattr(completion_details, "reasoning_tokens", None)
+            )
             with bind_vlm_usage_error(error):
                 self.update_token_usage(
                     model_name=self.model or self._default_usage_model,
@@ -405,9 +415,8 @@ class VLMBase(ABC):
                     prompt_tokens=usage.prompt_tokens,
                     completion_tokens=usage.completion_tokens,
                     duration_seconds=duration_seconds,
-                    prompt_cached_tokens=getattr(prompt_details, "cached_tokens", 0) or 0,
-                    completion_reasoning_tokens=getattr(completion_details, "reasoning_tokens", 0)
-                    or 0,
+                    prompt_cached_tokens=cached_tokens or 0,
+                    completion_reasoning_tokens=reasoning_tokens or 0,
                 )
         elif error:
             self.record_failed_call(duration_seconds=duration_seconds, error=error)

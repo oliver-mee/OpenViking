@@ -837,3 +837,83 @@ def test_codex_auth_invalid_exp_claim_is_treated_as_expiring():
         )
         is True
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("terminal", ["completed", "incomplete", "failed", None])
+async def test_codex_native_responses_contract(mock_openai_transport, terminal):
+    import httpx
+
+    from openviking.models.model_error import ModelError
+    from openviking.telemetry import OperationTelemetry, bind_telemetry
+
+    schema = {"type": "object", "properties": {}, "additionalProperties": False}
+    request = {}
+
+    def respond(incoming):
+        assert incoming.url.path == "/v1/responses"
+        assert incoming.headers["originator"] == "openviking-vlm"
+        assert incoming.headers["authorization"] == "Bearer fixture-key"
+        request.update(json.loads(incoming.content))
+        events = [{"type": "response.output_text.delta", "delta": "{}"}]
+        if terminal:
+            events.append(
+                {
+                    "type": f"response.{terminal}",
+                    "response": {
+                        "status": terminal,
+                        "output": [],
+                        "incomplete_details": {"reason": "max_output_tokens"},
+                        "usage": {
+                            "input_tokens": 11,
+                            "input_tokens_details": {"cached_tokens": 4},
+                            "output_tokens": 7,
+                            "output_tokens_details": {"reasoning_tokens": 2},
+                            "total_tokens": 18,
+                        },
+                    },
+                }
+            )
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            text="".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events),
+        )
+
+    mock_openai_transport(respond)
+    vlm = CodexVLM(
+        {
+            "model": "fixture-gpt",
+            "api_key": "fixture-key",
+            "api_base": "http://127.0.0.1:1/v1",
+            "extra_headers": {"originator": "openviking-vlm"},
+            "extra_request_body": {
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {"name": "fixture", "strict": True, "schema": schema},
+                },
+            },
+        }
+    )
+    tool = {"type": "function", "function": {"name": "read", "parameters": schema}}
+    choice = {"type": "function", "function": {"name": "read"}}
+    if terminal in ("failed", None):
+        with pytest.raises(ModelError):
+            await vlm.get_completion_async("fixture", tools=[tool], tool_choice=choice)
+        return
+
+    telemetry = OperationTelemetry("codex-response", enabled=True)
+    with bind_telemetry(telemetry):
+        result = await vlm.get_completion_async("fixture", tools=[tool], tool_choice=choice)
+    assert result.finish_reason == ("length" if terminal == "incomplete" else "stop")
+    assert result.usage["prompt_tokens_details"] == {"cached_tokens": 4}
+    assert result.usage["completion_tokens_details"] == {"reasoning_tokens": 2}
+    tokens = telemetry.finish().summary["tokens"]["llm"]
+    assert tokens["prompt_cached"] == 4
+    assert tokens["completion_reasoning"] == 2
+    assert request["stream"] is True
+    assert request["store"] is False
+    assert request["tool_choice"] == {"type": "function", "name": "read"}
+    assert request["text"] == {
+        "format": {"type": "json_schema", "name": "fixture", "strict": True, "schema": schema},
+    }

@@ -8,6 +8,8 @@ import json
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional
 
+from openviking.models.model_error import ModelError, ModelErrorKind, model_error_from_status
+
 
 def _convert_content_for_responses(content: Any) -> Any:
     if isinstance(content, str):
@@ -149,7 +151,9 @@ def _item_get(obj: Any, key: str, default: Any = None) -> Any:
     return default if value is None else value
 
 
-def _build_chat_completion_like_response(final_response: Any, model: str) -> Any:
+def _build_chat_completion_like_response(
+    final_response: Any, model: str, finish_reason: Optional[str]
+) -> Any:
     text_parts: List[str] = []
     tool_calls: List[Any] = []
     for item in getattr(final_response, "output", []) or []:
@@ -159,7 +163,7 @@ def _build_chat_completion_like_response(final_response: Any, model: str) -> Any
                 if _item_get(part, "type") in {"output_text", "text"}:
                     text_parts.append(str(_item_get(part, "text", "")))
             continue
-        if item_type == "function_call":
+        if item_type == "function_call" and finish_reason is None:
             tool_calls.append(
                 SimpleNamespace(
                     id=_item_get(item, "call_id", ""),
@@ -173,10 +177,20 @@ def _build_chat_completion_like_response(final_response: Any, model: str) -> Any
     usage_raw = getattr(final_response, "usage", None)
     usage = None
     if usage_raw is not None:
+        input_details = _item_get(usage_raw, "input_tokens_details")
+        output_details = _item_get(usage_raw, "output_tokens_details")
         usage = SimpleNamespace(
             prompt_tokens=getattr(usage_raw, "input_tokens", 0),
             completion_tokens=getattr(usage_raw, "output_tokens", 0),
             total_tokens=getattr(usage_raw, "total_tokens", 0),
+            prompt_tokens_details={"cached_tokens": _item_get(input_details, "cached_tokens")}
+            if input_details is not None
+            else None,
+            completion_tokens_details={
+                "reasoning_tokens": _item_get(output_details, "reasoning_tokens")
+            }
+            if output_details is not None
+            else None,
         )
     message = SimpleNamespace(
         role="assistant",
@@ -186,7 +200,7 @@ def _build_chat_completion_like_response(final_response: Any, model: str) -> Any
     choice = SimpleNamespace(
         index=0,
         message=message,
-        finish_reason="tool_calls" if tool_calls else "stop",
+        finish_reason=finish_reason or ("tool_calls" if tool_calls else "stop"),
     )
     return SimpleNamespace(
         choices=[choice],
@@ -262,6 +276,18 @@ class CodexCompletionsAdapter:
         tools = _convert_tools_for_responses(kwargs.get("tools"))
         if tools:
             response_kwargs["tools"] = tools
+            tool_choice = kwargs.get("tool_choice")
+            if isinstance(tool_choice, dict) and tool_choice.get("type") == "function":
+                tool_choice = {"type": "function", "name": tool_choice["function"]["name"]}
+            if tool_choice is not None:
+                response_kwargs["tool_choice"] = tool_choice
+        response_format = kwargs.get("response_format") or (kwargs.get("extra_body") or {}).get(
+            "response_format"
+        )
+        if response_format:
+            if response_format.get("type") == "json_schema":
+                response_format = {**response_format["json_schema"], "type": "json_schema"}
+            response_kwargs["text"] = {"format": response_format}
         reasoning_effort = kwargs.get("reasoning_effort")
         if reasoning_effort:
             response_kwargs["reasoning"] = {"effort": reasoning_effort}
@@ -269,6 +295,7 @@ class CodexCompletionsAdapter:
         collected_text_deltas: List[str] = []
         has_function_calls = False
         completed_response = None
+        finish_reason = None
         try:
             stream = client.responses.create(**response_kwargs, stream=True)
         except Exception as exc:
@@ -295,19 +322,46 @@ class CodexCompletionsAdapter:
                 if "function_call" in event_type:
                     has_function_calls = True
                     continue
-                if event_type == "response.completed":
+                if event_type in {"response.completed", "response.incomplete", "response.failed"}:
                     completed_response = getattr(event, "response", None)
+                    if event_type == "response.failed":
+                        error = _item_get(completed_response, "error")
+                        raise model_error_from_status(
+                            502,
+                            "Codex Responses request failed.",
+                            provider="openai-codex",
+                            code=_item_get(error, "code"),
+                        )
+                    if event_type == "response.incomplete":
+                        details = _item_get(completed_response, "incomplete_details")
+                        finish_reason = {
+                            "max_output_tokens": "length",
+                            "content_filter": "content_filter",
+                        }.get(_item_get(details, "reason"))
+                        if finish_reason is None:
+                            raise ModelError(
+                                ModelErrorKind.UNKNOWN,
+                                "Codex Responses request was incomplete.",
+                                provider="openai-codex",
+                            )
+                    break
         finally:
             close = getattr(stream, "close", None)
             if callable(close):
                 close()
+        if completed_response is None:
+            raise ModelError(
+                ModelErrorKind.TRANSIENT_NETWORK_ERROR,
+                "Codex Responses stream ended without a terminal response.",
+                provider="openai-codex",
+            )
         final_response = _build_final_response_from_stream_events(
             completed_response,
             collected_output_items,
             collected_text_deltas,
             has_function_calls,
         )
-        return _build_chat_completion_like_response(final_response, model)
+        return _build_chat_completion_like_response(final_response, model, finish_reason)
 
     def create(self, **kwargs) -> Any:
         if kwargs.get("stream"):
