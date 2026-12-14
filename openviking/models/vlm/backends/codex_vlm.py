@@ -35,6 +35,7 @@ from .codex_responses_adapter import (
     CodexAsyncCompletionsAdapter,
     CodexChatShim,
     CodexCompletionsAdapter,
+    ResponsesTranscript,
 )
 from .openai_vlm import OpenAIVLM, _build_openai_client_kwargs
 
@@ -47,6 +48,9 @@ class CodexVLM(OpenAIVLM):
             normalized["api_base"] = DEFAULT_CODEX_BASE_URL
         super().__init__(normalized)
         self._async_client = None
+        self._allow_continuation = bool(
+            str(config.get("api_key") or "").strip() and str(config.get("api_base") or "").strip()
+        )
 
     def tool_result_media_mode(self) -> ToolResultMediaMode:
         """The Responses adapter preserves images inside function-call outputs."""
@@ -73,7 +77,14 @@ class CodexVLM(OpenAIVLM):
             lambda: self._build_responses_client(*self._resolve_runtime_credentials()),
             self.model or "gpt-5.3-codex",
             auth_retry_client_factory=auth_retry_client_factory,
+            allow_continuation=self._allow_continuation,
         )
+
+    def _message_kwargs(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
+        kwargs = super()._message_kwargs(messages)
+        if isinstance(messages, ResponsesTranscript):
+            kwargs["_responses_transcript"] = messages
+        return kwargs
 
     def _build_refreshed_responses_client(self):
         return self._build_responses_client(*self._resolve_runtime_credentials(force_refresh=True))

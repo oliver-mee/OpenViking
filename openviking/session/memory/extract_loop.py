@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
+from openviking.models.vlm.backends.codex_responses_adapter import ResponsesTranscript
 from openviking.models.vlm.base import ToolCall, VLMBase
 from openviking.observability.log_safety import safe_uri_for_log, short_hash
 from openviking.observability.memory_audit import audit, audit_enabled, audit_uri
@@ -274,7 +275,7 @@ class ExtractLoop:
         tracer.set("memory.extraction.output_format", output_format)
 
         # Build initial messages from provider
-        messages = []
+        messages = ResponsesTranscript()
         reference_rules = self._output_protocol.render_reference_rules(self._output_context)
         provider_instruction = self._output_protocol.normalize_provider_instruction(
             self.context_provider.instruction()
@@ -1274,16 +1275,18 @@ class ExtractLoop:
                 }
             )
 
-            messages.extend(
-                self._output_protocol.render_tool_result_messages(
-                    self._output_context,
-                    call_id=tool_call.id,
-                    tool_name=tool_call.name,
-                    params=tool_call.arguments,
-                    result=result,
-                    source="tool call",
-                )
+            rendered = self._output_protocol.render_tool_result_messages(
+                self._output_context,
+                call_id=tool_call.id,
+                tool_name=tool_call.name,
+                params=tool_call.arguments,
+                result=result,
+                source="tool call",
             )
+            if isinstance(messages, ResponsesTranscript):
+                messages.add_tool_result(tool_call.id, rendered, result)
+            else:
+                messages.extend(rendered)
 
         return has_unknown_tool
 

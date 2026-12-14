@@ -933,3 +933,102 @@ async def test_codex_native_responses_contract(mock_openai_transport, terminal):
     assert request["text"] == {
         "format": {"type": "json_schema", "name": "fixture", "strict": True, "schema": schema},
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scenario", ["complete", "partial", "incomplete"])
+async def test_codex_continuation_replays_only_on_its_origin_route(mock_openai_transport, scenario):
+    import httpx
+
+    from openviking.models.vlm.backends.codex_responses_adapter import ResponsesTranscript
+
+    requests = []
+    opaque = "synthetic+/==bytes"
+    native_output = [
+        {"type": "reasoning", "id": "rs_fixture", "summary": [], "encrypted_content": opaque},
+        {"type": "function_call", "call_id": "call_1", "name": "read", "arguments": "{}"},
+    ]
+    if scenario == "partial":
+        native_output.append(
+            {"type": "function_call", "call_id": "call_2", "name": "read", "arguments": "{}"}
+        )
+
+    def respond(incoming):
+        body = json.loads(incoming.content)
+        requests.append((incoming.url.path, incoming.headers, body))
+        if incoming.url.path == "/v1/chat/completions":
+            return httpx.Response(200, json={"choices": [{"message": {"content": "fallback"}}]})
+        output = (
+            native_output
+            if len(requests) == 1
+            else [{"type": "message", "content": [{"type": "output_text", "text": "done"}]}]
+        )
+        event: dict[str, Any] = {"type": "response.completed", "response": {"output": output}}
+        if len(requests) == 1 and scenario == "incomplete":
+            event["type"] = "response.incomplete"
+            event["response"]["incomplete_details"] = {"reason": "max_output_tokens"}
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            text=f"event: {event['type']}\ndata: {json.dumps(event)}\n\n",
+        )
+
+    mock_openai_transport(respond)
+    primary = VLMConfig(
+        provider="openai-codex",
+        model="fixture-gpt",
+        api_base="http://127.0.0.1:1/v1",
+        api_key="fixture-primary",
+        extra_request_body={"include": ["reasoning.encrypted_content"]},
+    )
+    alternate = VLMConfig(
+        provider="openai-codex",
+        model="fixture-gpt",
+        api_base="http://127.0.0.1:1/v1",
+        api_key="fixture-alternate",
+        extra_request_body={"include": ["reasoning.encrypted_content"]},
+    )
+    fallback = VLMConfig(
+        provider="openai",
+        model="fixture-qwen",
+        api_base="http://127.0.0.1:1/v1",
+        api_key="fixture-fallback",
+    )
+    messages = ResponsesTranscript([{"role": "user", "content": "read fixture"}])
+    tools = [{"type": "function", "function": {"name": "read", "parameters": {}}}]
+    turn = await primary.get_completion_async(messages=messages, tools=tools)
+    assert isinstance(turn, VLMResponse)
+    assert [call.id for call in turn.tool_calls] == {
+        "complete": ["call_1"],
+        "partial": ["call_1", "call_2"],
+        "incomplete": [],
+    }[scenario]
+    image_url = "data:image/png;base64,aW1hZ2U="
+    messages.add_tool_result(
+        "call_1",
+        [{"role": "user", "content": "fixture result"}],
+        [{"type": "image_url", "image_url": {"url": image_url}}],
+    )
+    await primary.get_completion_async(messages=messages, tools=tools)
+    await alternate.get_completion_async(messages=messages, tools=tools)
+    assert await fallback.get_completion_async(messages=messages) == "fallback"
+
+    first, continued, independent, chat = requests
+    assert first[2]["include"] == ["reasoning.encrypted_content"]
+    assert first[1]["thread-id"] == continued[1]["thread-id"]
+    assert len({first[1]["thread-id"], independent[1]["thread-id"]}) == 2
+    if scenario == "complete":
+        assert continued[2]["input"][1:] == [
+            *native_output,
+            {
+                "type": "function_call_output",
+                "call_id": "call_1",
+                "output": [{"type": "input_image", "image_url": image_url}],
+            },
+        ]
+    else:
+        assert continued[2]["input"] == list(messages)
+    assert independent[2]["input"] == list(messages)
+    assert "thread-id" not in chat[1]
+    assert chat[2]["messages"] == list(messages)
+    assert opaque not in json.dumps(messages) and opaque not in repr(messages)

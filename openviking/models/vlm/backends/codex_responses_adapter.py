@@ -4,11 +4,122 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional
+from uuid import uuid4
 
 from openviking.models.model_error import ModelError, ModelErrorKind, model_error_from_status
+from openviking.utils.message_format import sanitize_openai_messages
+
+_Route = tuple[object, str, str, bytes]
+
+
+@dataclass(frozen=True)
+class _NativeItem:
+    value: dict[str, Any] = field(repr=False)
+
+
+@dataclass
+class _ToolExchange:
+    route: _Route = field(repr=False)
+    start: int
+    items: list[_NativeItem] = field(repr=False)
+    call_ids: tuple[str, ...]
+    outputs: dict[str, _NativeItem] = field(default_factory=dict, repr=False)
+    end: int = 0
+
+
+class ResponsesTranscript(list[dict[str, Any]]):
+    """Ordinary messages plus an in-memory overlay for one tool loop."""
+
+    def __init__(self, messages: Iterable[dict[str, Any]] = ()):
+        super().__init__(messages)
+        self._pending: _ToolExchange | None = None
+        self._completed: list[_ToolExchange] = []
+        self._threads: dict[_Route, str] = {}
+
+    def thread_id(self, route: _Route) -> str:
+        if route not in self._threads:
+            self._threads[route] = uuid4().hex
+        return self._threads[route]
+
+    def messages_for_route(self, route: _Route) -> Iterator[dict[str, Any] | _NativeItem]:
+        self._pending = None
+        start = 0
+        for exchange in self._completed:
+            if exchange.route != route:
+                continue
+            yield from sanitize_openai_messages(self[start : exchange.start])
+            yield from exchange.items
+            yield from (exchange.outputs[call_id] for call_id in exchange.call_ids)
+            start = exchange.end
+        yield from sanitize_openai_messages(self[start:])
+
+    def add_tool_result(
+        self, call_id: str, fallback_messages: list[dict[str, Any]], result: Any
+    ) -> None:
+        self.extend(fallback_messages)
+        exchange = self._pending
+        if exchange is None:
+            return
+        if call_id not in exchange.call_ids or call_id in exchange.outputs:
+            self._pending = None
+            return
+        exchange.outputs[call_id] = _NativeItem(
+            {
+                "type": "function_call_output",
+                "call_id": call_id,
+                "output": _convert_tool_output_for_responses(result),
+            }
+        )
+        if len(exchange.outputs) == len(exchange.call_ids):
+            exchange.end = len(self)
+            self._completed.append(exchange)
+            self._pending = None
+
+    def record_completed_turn(self, route: _Route, output: list[Any]) -> None:
+        items = []
+        call_ids = []
+        has_opaque_reasoning = False
+        for item in output:
+            kind = _item_get(item, "type")
+            if kind == "reasoning" and _item_get(item, "encrypted_content"):
+                raw = dict(item) if isinstance(item, dict) else item.model_dump(exclude_unset=True)
+                raw.pop("status", None)
+                raw.setdefault("summary", [])
+                if raw.get("content"):
+                    raw["content"] = None
+                items.append(_NativeItem(raw))
+                has_opaque_reasoning = True
+            elif kind == "function_call":
+                call_id = _item_get(item, "call_id")
+                name = _item_get(item, "name")
+                arguments = _item_get(item, "arguments")
+                if (
+                    not isinstance(call_id, str)
+                    or not call_id
+                    or call_id in call_ids
+                    or not isinstance(name, str)
+                    or not isinstance(arguments, str)
+                ):
+                    return
+                call_ids.append(call_id)
+                items.append(
+                    _NativeItem(
+                        {
+                            "type": "function_call",
+                            "call_id": call_id,
+                            "name": name,
+                            "arguments": arguments,
+                        }
+                    )
+                )
+        if has_opaque_reasoning and call_ids:
+            self._pending = _ToolExchange(route, len(self), items, tuple(call_ids))
 
 
 def _convert_content_for_responses(content: Any) -> Any:
@@ -247,18 +358,39 @@ class CodexCompletionsAdapter:
         client_factory: Callable[[], Any],
         model: str,
         auth_retry_client_factory: Optional[Callable[[], Any]] = None,
+        allow_continuation: bool = False,
     ):
         self._client_factory = client_factory
         self._model = model
         self._auth_retry_client_factory = auth_retry_client_factory
+        self._allow_continuation = allow_continuation
 
     def _create_response(self, **kwargs) -> Any:
         client = self._client_factory()
         messages = kwargs.get("messages") or []
         model = kwargs.get("model") or self._model
+        transcript = kwargs.get("_responses_transcript")
+        include = (kwargs.get("extra_body") or {}).get("include")
+        route = None
+        if (
+            self._allow_continuation
+            and isinstance(transcript, ResponsesTranscript)
+            and isinstance(include, list)
+            and "reasoning.encrypted_content" in include
+        ):
+            route = (
+                self,
+                model,
+                str(client.base_url),
+                hashlib.sha256(client.api_key.encode()).digest(),
+            )
+            messages = transcript.messages_for_route(route)
         instructions_parts: List[str] = []
         input_messages: List[Dict[str, Any]] = []
         for message in messages:
+            if isinstance(message, _NativeItem):
+                input_messages.append(message.value)
+                continue
             if not isinstance(message, dict):
                 continue
             role = str(message.get("role", "user") or "user")
@@ -274,6 +406,9 @@ class CodexCompletionsAdapter:
             "input": input_messages or [{"role": "user", "content": ""}],
             "store": False,
         }
+        if route is not None:
+            response_kwargs["include"] = ["reasoning.encrypted_content"]
+            response_kwargs["extra_headers"] = {"thread-id": transcript.thread_id(route)}
         tools = _convert_tools_for_responses(kwargs.get("tools"))
         if tools:
             response_kwargs["tools"] = tools
@@ -362,6 +497,8 @@ class CodexCompletionsAdapter:
             collected_text_deltas,
             has_function_calls,
         )
+        if route is not None and finish_reason is None:
+            transcript.record_completed_turn(route, final_response.output or [])
         return _build_chat_completion_like_response(final_response, model, finish_reason)
 
     def create(self, **kwargs) -> Any:

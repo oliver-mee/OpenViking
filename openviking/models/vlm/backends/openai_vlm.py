@@ -261,6 +261,9 @@ class OpenAIVLM(VLMBase):
             )
         return message.content or ""
 
+    def _message_kwargs(self, messages: List[Dict[str, Any]]) -> Dict[str, Any]:
+        return {"messages": sanitize_openai_messages(messages)}
+
     def _build_text_kwargs(
         self,
         prompt: str = "",
@@ -272,13 +275,10 @@ class OpenAIVLM(VLMBase):
         reasoning_effort: Optional[str] = None,
     ) -> Dict[str, Any]:
         effective_thinking = self.thinking if thinking is None else thinking
-        kwargs_messages = sanitize_openai_messages(
-            messages or [{"role": "user", "content": prompt}]
-        )
         model = self.model or "gpt-4o-mini"
         kwargs: Dict[str, Any] = {
             "model": model,
-            "messages": kwargs_messages,
+            **self._message_kwargs(messages or [{"role": "user", "content": prompt}]),
         }
         if tools:
             kwargs["tools"] = tools
@@ -301,20 +301,18 @@ class OpenAIVLM(VLMBase):
         thinking: Optional[bool] = None,
     ) -> Dict[str, Any]:
         effective_thinking = self.thinking if thinking is None else thinking
-        if messages:
-            kwargs_messages = sanitize_openai_messages(messages)
-        else:
+        if not messages:
             content = []
             if images:
                 content.extend(self._prepare_image(img) for img in images)
             if prompt:
                 content.append({"type": "text", "text": prompt})
-            kwargs_messages = sanitize_openai_messages([{"role": "user", "content": content}])
+            messages = [{"role": "user", "content": content}]
 
         model = self.model or "gpt-4o-mini"
         kwargs: Dict[str, Any] = {
             "model": model,
-            "messages": kwargs_messages,
+            **self._message_kwargs(messages),
         }
         if tools:
             kwargs["tools"] = tools
