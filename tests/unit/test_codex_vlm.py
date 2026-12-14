@@ -4,6 +4,7 @@
 import base64
 import json
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, call, patch
 
 import pytest
@@ -14,6 +15,7 @@ from openviking.models.vlm.backends.codex_responses_adapter import (
     _convert_message_for_responses,
 )
 from openviking.models.vlm.backends.codex_vlm import CodexVLM
+from openviking.models.vlm.base import VLMResponse
 from openviking_cli.utils.config.vlm_config import VLMConfig
 
 
@@ -855,7 +857,7 @@ async def test_codex_native_responses_contract(mock_openai_transport, terminal):
         assert incoming.headers["originator"] == "openviking-vlm"
         assert incoming.headers["authorization"] == "Bearer fixture-key"
         request.update(json.loads(incoming.content))
-        events = [{"type": "response.output_text.delta", "delta": "{}"}]
+        events: list[dict[str, Any]] = [{"type": "response.output_text.delta", "delta": "{}"}]
         if terminal:
             events.append(
                 {
@@ -881,19 +883,19 @@ async def test_codex_native_responses_contract(mock_openai_transport, terminal):
         )
 
     mock_openai_transport(respond)
-    vlm = CodexVLM(
-        {
-            "model": "fixture-gpt",
-            "api_key": "fixture-key",
-            "api_base": "http://127.0.0.1:1/v1",
-            "extra_headers": {"originator": "openviking-vlm"},
-            "extra_request_body": {
-                "response_format": {
-                    "type": "json_schema",
-                    "json_schema": {"name": "fixture", "strict": True, "schema": schema},
-                },
+    vlm = VLMConfig(
+        provider="openai-codex",
+        model="fixture-gpt",
+        api_key="fixture-key",
+        api_base="http://127.0.0.1:1/v1",
+        extra_headers={"originator": "openviking-vlm"},
+        max_retries=0,
+        extra_request_body={
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "fixture", "strict": True, "schema": schema},
             },
-        }
+        },
     )
     tool = {"type": "function", "function": {"name": "read", "parameters": schema}}
     choice = {"type": "function", "function": {"name": "read"}}
@@ -905,10 +907,13 @@ async def test_codex_native_responses_contract(mock_openai_transport, terminal):
     telemetry = OperationTelemetry("codex-response", enabled=True)
     with bind_telemetry(telemetry):
         result = await vlm.get_completion_async("fixture", tools=[tool], tool_choice=choice)
+    assert isinstance(result, VLMResponse)
     assert result.finish_reason == ("length" if terminal == "incomplete" else "stop")
     assert result.usage["prompt_tokens_details"] == {"cached_tokens": 4}
     assert result.usage["completion_tokens_details"] == {"reasoning_tokens": 2}
-    tokens = telemetry.finish().summary["tokens"]["llm"]
+    snapshot = telemetry.finish()
+    assert snapshot is not None
+    tokens = snapshot.summary["tokens"]["llm"]
     assert tokens["prompt_cached"] == 4
     assert tokens["completion_reasoning"] == 2
     assert request["stream"] is True
