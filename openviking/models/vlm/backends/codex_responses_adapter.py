@@ -371,19 +371,20 @@ class CodexCompletionsAdapter:
         model = kwargs.get("model") or self._model
         transcript = kwargs.get("_responses_transcript")
         include = (kwargs.get("extra_body") or {}).get("include")
-        route = None
+        continuation: tuple[ResponsesTranscript, _Route] | None = None
         if (
             self._allow_continuation
             and isinstance(transcript, ResponsesTranscript)
             and isinstance(include, list)
             and "reasoning.encrypted_content" in include
         ):
-            route = (
+            route: _Route = (
                 self,
                 model,
                 str(client.base_url),
                 hashlib.sha256(client.api_key.encode()).digest(),
             )
+            continuation = (transcript, route)
             messages = transcript.messages_for_route(route)
         instructions_parts: List[str] = []
         input_messages: List[Dict[str, Any]] = []
@@ -406,7 +407,8 @@ class CodexCompletionsAdapter:
             "input": input_messages or [{"role": "user", "content": ""}],
             "store": False,
         }
-        if route is not None:
+        if continuation is not None:
+            transcript, route = continuation
             response_kwargs["include"] = ["reasoning.encrypted_content"]
             response_kwargs["extra_headers"] = {"thread-id": transcript.thread_id(route)}
         tools = _convert_tools_for_responses(kwargs.get("tools"))
@@ -497,7 +499,8 @@ class CodexCompletionsAdapter:
             collected_text_deltas,
             has_function_calls,
         )
-        if route is not None and finish_reason is None:
+        if continuation is not None and finish_reason is None:
+            transcript, route = continuation
             transcript.record_completed_turn(route, final_response.output or [])
         return _build_chat_completion_like_response(final_response, model, finish_reason)
 
