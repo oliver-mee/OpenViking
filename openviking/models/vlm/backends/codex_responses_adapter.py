@@ -60,6 +60,7 @@ def _convert_tools_for_responses(tools: Any) -> Optional[List[Dict[str, Any]]]:
                 "name": name,
                 "description": function.get("description", ""),
                 "parameters": function.get("parameters", {}),
+                "strict": function.get("strict") is True,
             }
         )
     return converted or None

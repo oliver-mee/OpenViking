@@ -897,16 +897,23 @@ async def test_codex_native_responses_contract(mock_openai_transport, terminal):
             },
         },
     )
-    tool = {"type": "function", "function": {"name": "read", "parameters": schema}}
+    optional_schema = {"type": "object", "properties": {"name": {"type": "string"}}}
+    tools = [
+        {"type": "function", "function": {"name": "read", "parameters": optional_schema}},
+        {
+            "type": "function",
+            "function": {"name": "validate", "parameters": schema, "strict": True},
+        },
+    ]
     choice = {"type": "function", "function": {"name": "read"}}
     if terminal in ("failed", None):
         with pytest.raises(ModelError):
-            await vlm.get_completion_async("fixture", tools=[tool], tool_choice=choice)
+            await vlm.get_completion_async("fixture", tools=tools, tool_choice=choice)
         return
 
     telemetry = OperationTelemetry("codex-response", enabled=True)
     with bind_telemetry(telemetry):
-        result = await vlm.get_completion_async("fixture", tools=[tool], tool_choice=choice)
+        result = await vlm.get_completion_async("fixture", tools=tools, tool_choice=choice)
     assert isinstance(result, VLMResponse)
     assert result.finish_reason == ("length" if terminal == "incomplete" else "stop")
     assert result.usage["prompt_tokens_details"] == {"cached_tokens": 4}
@@ -918,6 +925,10 @@ async def test_codex_native_responses_contract(mock_openai_transport, terminal):
     assert tokens["completion_reasoning"] == 2
     assert request["stream"] is True
     assert request["store"] is False
+    assert [(tool.get("strict"), tool["parameters"]) for tool in request["tools"]] == [
+        (False, optional_schema),
+        (True, schema),
+    ]
     assert request["tool_choice"] == {"type": "function", "name": "read"}
     assert request["text"] == {
         "format": {"type": "json_schema", "name": "fixture", "strict": True, "schema": schema},
