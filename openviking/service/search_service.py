@@ -288,6 +288,10 @@ class SearchService:
             raise RuntimeError("Vector store not initialized. Call OpenViking.initialize() first.")
         if search_type == "semantic" and not embedder:
             raise RuntimeError("Embedder not configured.")
+        # Stop once every selected package is present, including for context
+        # assembly which requests more candidates than the final quota.
+        if ctx.skill_discovery_roots is not None:
+            limit = min(limit, len(ctx.skill_discovery_roots))
         retriever = SkillPackageRetriever(storage=storage, embedder=embedder)
         result = await retriever.retrieve_skills(
             TypedQuery(query, ContextType.SKILL, "", target_directories=targets),
