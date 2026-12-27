@@ -899,6 +899,7 @@ async def update_skill(
                 git_source=git_source,
                 previous_commit=recorded.get("commit") if checkpoint else None,
                 previous_tree=recorded.get("tree") if checkpoint else None,
+                previous_links=recorded.get("links") if checkpoint else None,
             ) as targets:
                 if len(targets) > 1:
                     targets = [
