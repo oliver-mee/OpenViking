@@ -4,6 +4,7 @@
 import hashlib
 import io
 import json
+import subprocess
 import sys
 import types
 import zipfile
@@ -580,6 +581,76 @@ async def test_skills_api_rejects_invalid_skill_names(client):
         )
         assert response.status_code == 400, response.text
         assert response.json()["error"]["code"] == "INVALID_ARGUMENT"
+
+
+@pytest.mark.usefixtures("public_resource_dns")
+async def test_github_skill_selection_and_source_refresh(client, monkeypatch, tmp_path):
+    from openviking.parse.accessors.git_accessor import GitAccessor
+
+    remote = tmp_path / "source"
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=remote, text=True).strip()
+
+    def commit():
+        git("add", ".")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-m", "test")
+        return git("rev-parse", "HEAD")
+
+    remote.mkdir()
+    git("init", "-b", "feature/foo")
+    git("config", "uploadpack.allowFilter", "true")
+    package = remote / "skills" / "sample"
+    package.mkdir(parents=True)
+    (package / "SKILL.md").write_text(_skill_md("sample", "Example"))
+    asset = package / "data.bin"
+    asset.write_bytes(b"\x00\xff")
+    other = remote / "skills" / "other"
+    other.mkdir()
+    (other / "SKILL.md").write_text(_skill_md("other", "Other"))
+    first = commit()
+
+    repo = "https://github.com/acme/collection"
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", f"url.{remote.as_uri()}.insteadOf")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", repo)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+
+    async def no_archive(*args, **kwargs):
+        pytest.fail("GitHub skill discovery downloaded a repository archive")
+
+    monkeypatch.setattr(GitAccessor, "_github_zip_download", no_archive)
+    endpoint = "/api/v1/skills"
+    request = {"data": repo + "/tree/feature/foo/skills", "skills": ["sample"]}
+    preview = await client.post(endpoint, json={**request, "list_only": True})
+    assert preview.json()["result"]["total"] == 1
+    installed = await client.post(endpoint, json={**request, "wait": True})
+    assert installed.status_code == 200, installed.text
+
+    async def detail():
+        return (await client.get(endpoint + "/sample", params={"include_source": True})).json()[
+            "result"
+        ]
+
+    original = await detail()
+    assert original["source"]["commit"] == first
+    assert original["source"]["tree"] == git("rev-parse", "HEAD:skills/sample")
+    (other / "extra").write_text("unrelated change")
+    commit()
+    update = {"from_source": True, "wait": True}
+    unchanged = await client.put(endpoint + "/sample", json=update)
+    assert unchanged.json()["result"]["action"] == "unchanged"
+    assert "task_id" not in unchanged.json()["result"]
+    assert (await detail())["history"] == original["history"]
+
+    asset.write_bytes(b"\xff\x00")
+    changed_commit = commit()
+    changed = await client.put(endpoint + "/sample", json=update)
+    assert changed.json()["result"]["action"] == "update"
+    refreshed = await detail()
+    assert refreshed["source"]["commit"] == changed_commit
+    assert refreshed["source"]["ref_name"] == "feature/foo"
+    assert len(refreshed["history"]) == 2
 
 
 @pytest.mark.usefixtures("public_resource_dns")
