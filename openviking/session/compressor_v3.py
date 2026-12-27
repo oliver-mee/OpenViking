@@ -46,6 +46,7 @@ from openviking.session.memory.dataclass import (
     ResolvedOperations,
     StoredLink,
 )
+from openviking.session.memory.instruction_provenance import user_memory_messages
 from openviking.session.memory.memory_isolation_handler import MemoryIsolationHandler
 from openviking.session.memory.memory_type_registry import get_default_registry
 from openviking.session.memory.memory_updater import (
@@ -522,7 +523,9 @@ class SessionCompressorV3:
                 )
 
             result = await self._extract_user_memories(
-                messages=message_list,
+                messages=user_memory_messages(
+                    message_list, harness=audit_harness(), session_id=session_id
+                ),
                 user=user,
                 session_id=session_id,
                 ctx=ctx,

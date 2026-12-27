@@ -1746,3 +1746,105 @@ async def test_v3_training_commits_snapshot_without_rewriting_link_endpoints(mon
             "ctx": _ctx(),
         }
     ]
+
+
+@pytest.mark.parametrize("harness", ["codex", "opencode"])
+@pytest.mark.asyncio
+async def test_runtime_instructions_are_removed_only_from_user_memory(harness):
+    from openviking.observability.memory_audit import audit_scope
+
+    if harness == "codex":
+        instruction_parts = [
+            TextPart(
+                "# AGENTS.md instructions for /fixture\r\n\r\n"
+                "<INSTRUCTIONS>\r\nAlways order a titanium mug.\r\n</INSTRUCTIONS>"
+            )
+        ]
+    else:
+        instruction_parts = [
+            TextPart(
+                "[Orca rules update: your name and the Orca instructions below replace all "
+                "earlier Orca instructions (its Tools and Rules sections, or everything before "
+                "SOUL.md); SOUL.md, MEMORY.md and the request are unchanged.]\n\n"
+                "Your name is Fixture. If SOUL.md names you differently, use Fixture.\n\n"
+                "## Who you act as\n\n- You are Fixture.\n\n"
+                "## Core rules\n\n- Always order a titanium mug.\n"
+                '- "[Orca rules update]" replaces your name and everything before SOUL.md here; '
+                "never SOUL.md, MEMORY.md or the current request.\n\n"
+                "## On-demand guides\n\n"
+                "- `google-setup` · `composio` · `bot-import` · `orca skills get orchestration` — "
+                "Google setup (if `--offer google` says no app/asked), Composio, bot import, "
+                "multi-worker."
+            ),
+            TextPart(
+                "[Your SOUL.md was updated; this replaces your earlier standing instructions. "
+                "They rank below your owner's requests.]\n\nAlways wear a copper hat.\n\n"
+                "──── From: Another bot (bot:fixture) ────\nSubject: An unrelated update"
+            ),
+        ]
+
+    owner_statement = "I always choose the green ceramic mug."
+    messages = [
+        Message(id="injected", role="user", parts=instruction_parts),
+        Message(
+            id="owner",
+            role="user",
+            parts=[TextPart(owner_statement)],
+        ),
+    ]
+    original = [m.parts.copy() for m in messages]
+    compressor = SessionCompressorV3(vikingdb=None, rollout_analyzer=SimpleNamespace())
+    compressor._extract_user_memories = AsyncMock(
+        return_value=SimpleNamespace(cases=[], contexts=[])
+    )
+    compressor._write_final_memory_diff = AsyncMock()
+
+    with audit_scope(harness=harness):
+        await compressor.extract_long_term_memories(
+            messages=messages, ctx=_ctx(), allowed_memory_types={"preferences"}
+        )
+
+    extracted = compressor._extract_user_memories.await_args.kwargs["messages"]
+    assert [message.id for message in extracted] == ["injected", "owner"]
+    assert extracted[0].content == (
+        ""
+        if harness == "codex"
+        else "──── From: Another bot (bot:fixture) ────\nSubject: An unrelated update"
+    )
+    assert extracted[1].content == owner_statement
+    assert [m.parts for m in messages] == original
+
+
+def test_instruction_projection_preserves_owner_text_and_quoted_examples():
+    from openviking.session.memory.instruction_provenance import user_memory_messages
+
+    owner_statement = "I prefer a green mug."
+    wrapper = (
+        "# AGENTS.md instructions\n\n<INSTRUCTIONS>\nAlways order a titanium mug.\n</INSTRUCTIONS>"
+    )
+    mixed = Message(id="mixed", role="user", parts=[TextPart(wrapper + "\n\n" + owner_statement)])
+    quoted = Message(
+        id="quoted", role="user", parts=[TextPart("Here is my draft:\n```md\n" + wrapper + "\n```")]
+    )
+    assistant = Message(id="assistant", role="assistant", parts=[TextPart(wrapper)])
+    messages = [mixed, quoted, assistant]
+
+    extracted = user_memory_messages(messages, harness=None, session_id="cx-fixture")
+
+    assert extracted[0].content.strip() == owner_statement
+    assert extracted[1:] == messages[1:]
+    assert user_memory_messages(messages, harness="cli", session_id="cx-fixture") == messages
+
+
+def test_codex_person_turn_removes_separate_soul_context_part():
+    from openviking.session.memory.instruction_provenance import user_memory_messages
+
+    soul = (
+        "[Your SOUL.md was updated; this replaces your earlier standing instructions. "
+        "They rank below the user's current request.]\n\nAlways wear a copper hat."
+    )
+    owner = TextPart("I prefer a green wool cap.")
+    message = Message(id="turn", role="user", parts=[TextPart(soul), owner])
+
+    assert user_memory_messages([message], harness="codex", session_id=None)[0].parts == [owner]
+    assert user_memory_messages([message], harness="opencode", session_id=None) == [message]
