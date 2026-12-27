@@ -69,6 +69,42 @@ The service remains:
 ExecStart=%h/.local/bin/openviking-server --with-bot
 ```
 
+## Select stored skills by peer
+
+Put one row per existing `X-OpenViking-Actor-Peer` label under
+`server.peer_skills` in `ov.conf`. Restart the server to apply the rows.
+This example uses fictitious labels and names.
+
+```json
+{
+  "server": {
+    "peer_skills": {
+      "agent-example": ["user:guide", "agent:guide"],
+      "agent-empty": []
+    }
+  }
+}
+```
+
+Use `ov skills list` to check the exact names. `user:` selects the authenticated
+user's private package and `agent:` selects the account's shared package.
+A missing package never falls back to the other scope.
+
+All peers keep the bundled guides. With no map, no header, or an unknown
+label, clients get only the bundles as MCP skills and keep normal search.
+A row adds its stored packages to native and legacy MCP resources and limits
+skill hits in MCP `find` and `search` to that row. An empty row selects none.
+Peer labels choose discovery. Authentication, ACLs, explicit `viking://`
+reads and the REST skills API stay unchanged.
+
+Use the returned `skill://stored/<revision>/<scope>/<name>/SKILL.md` URI.
+A package change invalidates previous file URIs. Refresh the catalogue to
+get the new revision. FastMCP validates the visible files on each request.
+Hidden files, generated summaries and source metadata stay out of the
+catalogue. Missing, inaccessible or invalid packages are omitted.
+In OpenCode, check the server-qualified IDs in `/api/skill`. The first ACP
+command menu can arrive before discovery finishes.
+
 ## Client plugins
 
 - Claude Code and Codex use the `openviking` marketplace from `oliver-mee/OpenViking` ref

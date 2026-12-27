@@ -40,4 +40,6 @@ The previous deploy tip was `3148abd9a885febf38761c86f097201ac93a0745` (base
 
 | 0.5.7+ome.6 | Local-only client update. Register OpenCode over Streamable HTTP with the workspace peer. Bridge modern MCP discovery and skill reads in the shared stdio proxy while retaining legacy negotiation for Claude Code and Codex. |
 
+| 0.5.7+ome.7 | Local-only stored skill discovery. Select private and shared packages per peer for native MCP, legacy resources and skill search. |
+
 Release instructions are in [DEPLOYMENT.md](DEPLOYMENT.md).

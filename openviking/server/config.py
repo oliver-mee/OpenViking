@@ -21,6 +21,7 @@ from pydantic import (
     model_validator,
 )
 
+from openviking.core.peer_id import normalize_peer_id
 from openviking.scheduling.expiry.config import ExpiryCacheConfig
 from openviking.server.auth.ldap_config import LDAPConfig
 from openviking.server.auth.oidc_config import OIDCConfig
@@ -478,7 +479,12 @@ class AccountStoreConfig(BaseModel):
         return normalized
 
 
+PeerSkill = Annotated[str, Field(pattern=r"^(user|agent):[A-Za-z0-9_-]{1,64}$")]
+
+
 class ServerConfig(BaseModel):
+    peer_skills: dict[str, list[PeerSkill]] = Field(default_factory=dict)
+
     host: str = "127.0.0.1"
     port: int = 1933
     workers: int = Field(default=1, ge=1)
@@ -544,6 +550,14 @@ class ServerConfig(BaseModel):
     tool_output_externalization: ToolOutputExternalizationConfig = Field(
         default_factory=ToolOutputExternalizationConfig
     )
+
+    @field_validator("peer_skills")
+    @classmethod
+    def validate_peer_skills(cls, rows: dict[str, list[str]]) -> dict[str, list[str]]:
+        for peer in rows:
+            if normalize_peer_id(peer) != peer:
+                raise ValueError("Expected an exact peer ID")
+        return rows
 
     @field_validator("user_config_defaults", mode="before")
     @classmethod
