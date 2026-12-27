@@ -17,12 +17,14 @@ import uvicorn
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.skills import SkillsClientExtension
+from mcp.shared.exceptions import MCPError
 
 import openviking.server.mcp_endpoint as endpoint
 from openviking.server.auth.plugins import ApiKeyAuthPlugin
 from openviking.server.config import ServerConfig
-from openviking.server.identity import ResolvedIdentity, Role
-from openviking_cli.exceptions import UnauthenticatedError
+from openviking.server.identity import RequestContext, ResolvedIdentity, Role
+from openviking_cli.exceptions import PermissionDeniedError, UnauthenticatedError
+from openviking_cli.session.user_id import UserIdentifier
 
 
 class DirectoryKeys:
@@ -127,12 +129,12 @@ async def protocol_server(app):
         listener.close()
 
 
-def client_for(server, mode, user="alpha", *, skills=False):
+def client_for(server, mode, user="alpha", *, skills=False, peer=None):
     transport = StreamableHttpTransport(
         server.url,
         headers={
             "Authorization": f"Bearer {user}-fixture",
-            "X-OpenViking-Actor-Peer": f"{user}-peer",
+            "X-OpenViking-Actor-Peer": peer or f"{user}-peer",
         },
     )
     return Client(
@@ -367,3 +369,89 @@ async def test_http_cancellation_contract_and_subsequent_identity(
         identity_reset and request_reset
         for _, identity_reset, request_reset in protocol_server.trace.resets
     )
+
+
+async def test_peer_skill_packages(protocol_server, service, monkeypatch):
+    config = ServerConfig(
+        peer_skills={
+            "both": ["user:guide", "agent:guide"],
+            "personal": ["user:guide"],
+            "none": [],
+        }
+    )
+    monkeypatch.setattr(endpoint, "get_server_config", lambda: config)
+    fs = service.viking_fs
+
+    def owner(user):
+        return RequestContext(UserIdentifier(f"account-{user}", user), Role.ROOT)
+
+    for user in ("alpha", "beta"):
+        for scope in (f"user/{user}", "agent"):
+            root = f"viking://{scope}/skills/guide"
+            await fs.write_file(
+                root + "/SKILL.md",
+                "---\nname: guide\ndescription: Test guide\n---\nRead refs/a.txt",
+                ctx=owner(user),
+            )
+            await fs.write_file(root + "/refs/a.txt", f"{user}:{scope}", ctx=owner(user))
+            await fs.write_file(root + "/refs/.overview.md", "internal", ctx=owner(user))
+
+    async def check(user, peer):
+        async with client_for(protocol_server, "auto", user, skills=True, peer=peer) as client:
+            skills = await client.list_skills()
+            stored = [s.uri for s in skills if s.uri.startswith("skill://stored/")]
+            assert len(skills) - len(stored) == 5
+            assert len(stored) == {"both": 2, "personal": 1}.get(peer, 0)
+            for uri in stored:
+                assert (await client.get_skill_mcp(uri)).skill.uri == uri
+                skill = await client.read_skill(uri)
+                scope = "agent" if "/agent/" in uri else f"user/{user}"
+                assert set(skill.files) == {"SKILL.md", "refs/a.txt"}
+                assert skill.files["refs/a.txt"] == f"{user}:{scope}".encode()
+            return stored
+
+    both, personal, _, _ = await asyncio.gather(
+        check("alpha", "both"),
+        check("alpha", "personal"),
+        check("beta", "both"),
+        check("alpha", "none"),
+    )
+    assert personal == [uri for uri in both if "/user/" in uri]
+    shared = next(uri for uri in both if "/agent/" in uri)
+    for peer in ("none", "personal", "unknown"):
+        async with client_for(protocol_server, "auto", skills=True, peer=peer) as client:
+            with pytest.raises(MCPError):
+                await client.get_skill_mcp(shared)
+            with pytest.raises(MCPError):
+                await client.read_resource(shared.replace("SKILL.md", "refs/a.txt"))
+
+    await fs.write_file("viking://agent/skills/guide/refs/a.txt", "changed", ctx=owner("alpha"))
+    async with client_for(protocol_server, "auto", skills=True, peer="both") as client:
+        with pytest.raises(MCPError):
+            await client.read_resource(shared.replace("SKILL.md", "refs/a.txt"))
+        updated = next(s.uri for s in await client.list_skills() if "/agent/" in s.uri)
+        assert updated != shared
+        assert (await client.read_skill(updated)).files["refs/a.txt"] == b"changed"
+        for path in ("refs", "refs/.overview.md", "../SKILL.md", "refs/%2e%2e%2fSKILL.md"):
+            with pytest.raises(MCPError):
+                await client.read_resource(updated.replace("SKILL.md", path))
+
+        read_bytes = service.fs.read_file_bytes
+
+        async def denied(uri, ctx):
+            if uri == "viking://agent/skills/guide/refs/a.txt":
+                raise PermissionDeniedError("revoked")
+            return await read_bytes(uri, ctx=ctx)
+
+        monkeypatch.setattr(service.fs, "read_file_bytes", denied)
+        with pytest.raises(MCPError):
+            await client.get_skill_mcp(updated)
+        with pytest.raises(MCPError):
+            await client.read_resource(updated)
+        assert updated not in [s.uri for s in await client.list_skills()]
+
+
+@pytest.mark.parametrize("invalid", ["guide", "user:../private", "agent:*", "user:/guide"])
+def test_peer_skill_selectors_require_an_exact_scope_and_name(invalid):
+    with pytest.raises(ValueError):
+        ServerConfig(peer_skills={"peer": [invalid]})

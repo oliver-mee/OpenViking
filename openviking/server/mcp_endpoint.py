@@ -37,7 +37,8 @@ from fastmcp.server.dependencies import get_context, get_http_request
 from fastmcp.server.middleware.timing import TimingMiddleware
 from fastmcp.server.providers import Provider
 from fastmcp.server.transforms import ResourcesAsTools
-from fastmcp.skills.provider import SkillsDirectoryProvider
+from fastmcp.skills import Skill
+from fastmcp.skills.provider import SkillCatalogProvider, SkillsDirectoryProvider
 from fastmcp.tools import FunctionTool
 from mcp_types import (
     AudioContent,
@@ -52,6 +53,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from openviking.core.namespace import AGENT_SKILLS_ROOT, canonical_user_root
 from openviking.core.path_variables import resolve_path_variables
 from openviking.core.retrieval_targets import default_target_directories
 from openviking.core.retrieval_types import SearchType
@@ -95,6 +97,7 @@ from openviking.server.local_input_guard import (
 )
 from openviking.server.resource_ingest import ingest_temp_upload
 from openviking.server.routers.search import context_only_fields_error, resolve_search_filter
+from openviking.server.routers.skills import _skill_manifest_with_integrity, _skill_snapshot_lock
 from openviking.server.skill_ingest import install_skills
 from openviking.server.temp_upload_store import TempUploadStore
 from openviking.server.upload_token_store import download_token_store, upload_token_store
@@ -852,8 +855,10 @@ async def find(
         raise InvalidArgumentError(str(exc)) from exc
     service = get_service()
     ctx = _get_ctx()
+    roots = _peer_skill_roots(ctx)
+    peer_filter = _peer_skill_filter(roots)
     context_filter = resolve_search_filter(
-        request_filter=None,
+        request_filter=peer_filter,
         context_type=context_type,
         since=None,
         until=None,
@@ -866,6 +871,8 @@ async def find(
     elif skill_only:
         # The generic default targets stop at the user root and miss viking://agent/skills.
         target_uri = default_target_directories(ctx, context_type=ContextType.SKILL)
+    elif roots and "agent" in roots.values() and ctx.role != Role.ROOT:
+        target_uri = [*default_target_directories(ctx), AGENT_SKILLS_ROOT]
     # A query-less call is a filter-only listing, which package retrieval does not serve.
     if skill_only and query.strip():
         # A skill is indexed as a whole package, so an item-level find returns one hit per
@@ -878,7 +885,7 @@ async def find(
             "score_threshold": min_score,
             "level": level,
         }
-        if tags:
+        if tags or peer_filter:
             options["filter"] = context_filter
         result = await service.search.find_skills(**options)
     else:
@@ -1003,8 +1010,9 @@ async def search(
     ctx = _get_ctx()
     if search_type == "keywords" and not query.strip():
         raise InvalidArgumentError("query must not be empty when search_type='keywords'")
+    roots = _peer_skill_roots(ctx)
     context_filter = resolve_search_filter(
-        request_filter=None,
+        request_filter=_peer_skill_filter(roots),
         context_type=context_type,
         since=None,
         until=None,
@@ -1105,6 +1113,8 @@ async def search(
 
     if target_uri:
         target_uri = _resolve_mcp_workspace_uri(target_uri, ctx)
+    elif roots and "agent" in roots.values() and ctx.role != Role.ROOT:
+        target_uri = [*default_target_directories(ctx), AGENT_SKILLS_ROOT]
     session = None
     # Intent off: skip session.load — SearchService will not scan session either.
     if session_id and service.search.is_intent_enabled():
@@ -3049,6 +3059,54 @@ for _property in _session_history_schema["properties"].values():
 _SKILLS_ROOT = Path(__file__).with_name("mcp_skills")
 
 
+def _peer_skill_roots(ctx: RequestContext) -> dict[str, str] | None:
+    rows = getattr(get_server_config(), "peer_skills", {})
+    selectors = rows.get(ctx.actor_peer_id)
+    if selectors is None:
+        return None
+    roots = {}
+    for selector in selectors:
+        scope, name = selector.split(":")
+        owner = canonical_user_root(ctx) if scope == "user" else "viking://agent"
+        roots[f"{owner}/skills/{name}"] = scope
+    return roots
+
+
+def _peer_skill_filter(roots: dict[str, str] | None) -> dict | None:
+    if roots is None:
+        return None
+    other = {"op": "must_not", "field": "context_type", "conds": ["skill"]}
+    if not roots:
+        return other
+    paths = [{"op": "must", "field": "uri", "conds": [root], "para": "-d=-1"} for root in roots]
+    return {"op": "or", "conds": [other, *paths]}
+
+
+class _StoredSkills(SkillCatalogProvider):
+    async def load_skills(self) -> dict[str, Skill]:
+        ctx = _mcp_ctx.get()
+        if ctx is None:
+            return {}
+        catalog = {}
+        for root, scope in (_peer_skill_roots(ctx) or {}).items():
+            files = {}
+            try:
+                service = get_service()
+                await service.fs.stat(f"{root}/SKILL.md", ctx=ctx, skip_count=True)
+                async with _skill_snapshot_lock(service, ctx, root, timeout_secs=1.0):
+                    _, revision = await _skill_manifest_with_integrity(
+                        service, ctx, root, public_files=files
+                    )
+                skill = Skill.from_files(files)
+                if skill.name != root.rsplit("/", 1)[1]:
+                    raise ValueError("Skill name does not match package")
+            except Exception as exc:
+                logger.warning("Omitting stored skill %s (%s)", root, type(exc).__name__)
+                continue
+            catalog[f"stored/{revision}/{scope}/{skill.name}"] = skill
+        return catalog
+
+
 class _ResourceToolsProvider(Provider):
     """Expose FastMCP's own resource tools without a server-level transform.
 
@@ -3079,6 +3137,7 @@ class _ResourceToolsProvider(Provider):
 
 
 mcp.add_provider(SkillsDirectoryProvider(_SKILLS_ROOT))
+mcp.add_provider(_StoredSkills())
 mcp.add_provider(_ResourceToolsProvider(mcp))
 _mcp_http_app = None
 

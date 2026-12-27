@@ -584,7 +584,7 @@ async def test_find_tool_combines_context_type_and_tag_filters(service, monkeypa
     assert f'{target}/guide.md tags=["team=search", "env=prod"]' in result
 
 
-async def test_find_tool_skill_only_searches_both_skill_roots(service):
+async def test_find_tool_skill_only_searches_both_skill_roots(service, monkeypatch):
     private_root = "viking://user/test_user/skills/review"
     shared_root = "viking://agent/skills/review"
     query = "review a pull request"
@@ -646,6 +646,29 @@ async def test_find_tool_skill_only_searches_both_skill_roots(service):
             query="", context_type="skill", level=[2], tags=["team=core"]
         )
         assert f"{shared_root}/SKILL.md" in filter_only and private_root not in filter_only
+
+        config = SimpleNamespace(
+            peer_skills={"reviewer": ["user:review"], "shared": ["agent:review"], "empty": []}
+        )
+        monkeypatch.setattr(mcp_endpoint, "get_server_config", lambda: config)
+        ctx.actor_peer_id = "reviewer"
+        for tool in (mcp_endpoint.find, search):
+            result = await tool(query=query, context_type="skill", limit=1)
+            assert private_root in result and shared_root not in result
+            result = await tool(query=query, context_type=["skill", "resource"], tags=["team=core"])
+            assert shared_root not in result
+        result = await search(query=query, mode="context", context_type="skill")
+        assert shared_root not in result
+        ctx.actor_peer_id = "shared"
+        for tool in (mcp_endpoint.find, search):
+            result = await tool(query=query, context_type="skill")
+            assert shared_root in result and private_root not in result
+        ctx.actor_peer_id = "empty"
+        assert (
+            await mcp_endpoint.find(query=query, context_type="skill")
+            == "No matching context found."
+        )
+        assert "Shared review instructions" in await read(uri=shared_root + "/SKILL.md")
     finally:
         _mcp_ctx.reset(token)
 

@@ -323,6 +323,7 @@ async def _list_skill_files(
     *,
     node_limit: int = 10000,
     level_limit: int = 10,
+    public_only: bool = False,
 ) -> list[Dict[str, Any]]:
     entries: list[Dict[str, Any]] = []
     queue: list[tuple[str, int]] = [(root_uri, 0)]
@@ -338,9 +339,11 @@ async def _list_skill_files(
             ctx=ctx,
             output="agent",
             abs_limit=1024,
-            show_all_hidden=True,
+            show_all_hidden=not public_only,
             node_limit=child_limit,
         )
+        if public_only and page.has_more:
+            raise ResourceExhaustedError("Incomplete skill directory listing")
         children = page.entries
         for entry in children:
             if not isinstance(entry, dict):
@@ -348,6 +351,14 @@ async def _list_skill_files(
             entry_uri = entry.get("uri", "")
             if not entry_uri:
                 continue
+            if public_only:
+                parent, _, name = entry_uri.rstrip("/").rpartition("/")
+                if parent != current_uri.rstrip("/") or not name or "\\" in name or "%" in name:
+                    raise ValueError("Invalid skill directory entry")
+                if name.startswith(".") or name == "_manifest":
+                    continue
+                if entry.get("isDir") and depth + 1 >= level_limit:
+                    raise ResourceExhaustedError("Skill directory exceeds depth limit")
             entries.append(entry)
             if len(entries) >= node_limit:
                 break
@@ -370,6 +381,7 @@ async def _skill_manifest_with_integrity(
     max_entries: int = _SKILL_INTEGRITY_MAX_ENTRIES,
     max_file_bytes: int = _SKILL_INTEGRITY_MAX_FILE_BYTES,
     max_total_bytes: int = _SKILL_INTEGRITY_MAX_TOTAL_BYTES,
+    public_files: dict[str, bytes] | None = None,
 ) -> tuple[list[Dict[str, Any]], str | None]:
     """Build a Skill manifest, optionally content-addressed for remote consumers."""
     entries = await _list_skill_files(
@@ -377,6 +389,7 @@ async def _skill_manifest_with_integrity(
         ctx,
         root_uri,
         node_limit=max_entries + 2 if include_integrity else 10000,
+        public_only=public_files is not None,
     )
     visible_entries = [
         entry
@@ -421,6 +434,14 @@ async def _skill_manifest_with_integrity(
             data = await service.fs.read_file_bytes(uri, ctx=ctx)
             if len(data) > max_file_bytes:
                 raise ResourceExhaustedError(f"Skill file exceeds integrity size limit: {path}")
+            if public_files is not None:
+                try:
+                    text = data.decode("utf-8")
+                except UnicodeDecodeError:
+                    pass
+                else:
+                    data = (await service.fs.make_visible(uri, text, ctx)).encode("utf-8")
+                public_files[path] = data
             item["size"] = len(data)
             item["sha256"] = hashlib.sha256(data).hexdigest()
         return item
@@ -461,6 +482,8 @@ async def _skill_snapshot_lock(
     service,
     ctx: RequestContext,
     root_uri: str,
+    *,
+    timeout_secs: float = 0.0,
 ) -> AsyncIterator[None]:
     """Hold the storage tree lock while one content-addressed Skill view is read."""
     viking_fs = service.fs._ensure_initialized()  # noqa: SLF001
@@ -469,6 +492,7 @@ async def _skill_snapshot_lock(
     fs_ctx = {"account_id": ctx.account_id}
     lease = await viking_fs._async_agfs.pathlock_acquire_tree(  # noqa: SLF001
         path,
+        timeout_secs=timeout_secs,
         fs_ctx=fs_ctx,
     )
     try:
