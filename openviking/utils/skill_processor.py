@@ -241,6 +241,7 @@ class SkillProcessor:
 
             await run_to_completion(acquire_package_lock)
             from openviking.server.skill_history import (
+                invalidate_skill_index,
                 read_skill_history,
                 record_skill_change,
                 skill_package_hash,
@@ -253,6 +254,9 @@ class SkillProcessor:
                 before_hash = (previous_history or {}).get("current_revision")
                 if before_hash is None and skill_exists:
                     before_hash = await skill_package_hash(viking_fs, ctx, skill_dir_uri)
+            await invalidate_skill_index(
+                viking_fs, ctx, skill_dir_uri, previous_history, lease_ref=lease_ref
+            )
             # Privacy changes finish under the package lease even if installation is cancelled.
             if apply_privacy:
                 skill_dict = await run_to_completion(
@@ -303,6 +307,15 @@ class SkillProcessor:
                         viking_fs, ctx, result, source_metadata, lease_ref=lease
                     )
                 )
+            from openviking.service.task_work_index import get_task_context
+
+            # Add overlays can retain files deleted upstream. Only a fresh package
+            # or a replacement that cleared its old assets is an exact checkout.
+            git_task = None
+            if (source_metadata or {}).get("tree") and (
+                not skill_exists or owner_lease_ref is not None
+            ):
+                git_task = get_task_context()
             after_hash = await skill_package_hash(viking_fs, ctx, skill_dir_uri)
             history = await record_skill_change(
                 viking_fs,
@@ -312,6 +325,7 @@ class SkillProcessor:
                 request_id=request_id,
                 before_hash=before_hash,
                 after_hash=after_hash,
+                git_task_id=git_task.task_id if git_task else None,
                 lease_ref=lease_ref,
             )
             result.update(

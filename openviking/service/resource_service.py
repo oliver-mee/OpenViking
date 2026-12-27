@@ -774,18 +774,28 @@ class ResourceService:
         *,
         account_id: str,
         user_id: str,
+        on_success: Optional[Callable[[], Awaitable[None]]] = None,
     ) -> None:
         async def wait_and_unregister() -> None:
             from openviking.service.task_tracker import get_task_tracker
 
             try:
-                await get_task_tracker().wait(
+                completed = await get_task_tracker().wait(
                     task_id,
                     account_id=account_id,
                     user_id=user_id,
                 )
+                if on_success and completed.status.value == "completed":
+                    status = await get_task_tracker().build_queue_status(
+                        task_id, account_id=account_id, user_id=user_id
+                    )
+                    self._raise_queue_status_errors(status)
+                    await on_success()
+            except Exception:
+                logger.exception("Failed to finalize skill processing task %s", task_id)
             finally:
-                unregister_telemetry(telemetry_id)
+                if telemetry_id:
+                    unregister_telemetry(telemetry_id)
 
         background = asyncio.create_task(wait_and_unregister())
         self._background_tasks.add(background)
@@ -2852,12 +2862,26 @@ class ResourceService:
                     result["root_uri"] = result["uri"]
 
                 result["task_id"] = task.task_id
-                if telemetry_id:
+
+                async def confirm_index():
+                    from openviking.server.skill_history import confirm_skill_index
+
+                    await confirm_skill_index(
+                        self._viking_fs,
+                        ctx,
+                        result["root_uri"],
+                        task.task_id,
+                        locked=wait and owner_lease_ref is not None,
+                    )
+
+                tracked = bool((source_metadata or {}).get("tree"))
+                if telemetry_id or (tracked and not wait):
                     self._unregister_telemetry_after_task(
                         task.task_id,
                         telemetry_id,
                         account_id=ctx.account_id,
                         user_id=ctx.user.user_id,
+                        on_success=confirm_index if tracked and not wait else None,
                     )
                     telemetry_cleanup_scheduled = True
                 await task_tracker.complete(
@@ -2915,6 +2939,8 @@ class ResourceService:
                         code="PROCESSING_ERROR",
                         details={"task_id": task.task_id, "status": "cancelled"},
                     )
+                if tracked and completed.status.value == "completed":
+                    await confirm_index()
             return result
         except BaseException as exc:
             if task is not None and not outcome_recorded:
