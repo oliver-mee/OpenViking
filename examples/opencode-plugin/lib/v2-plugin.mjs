@@ -139,10 +139,10 @@ export async function startV2Plugin(ctx, { pluginRoot }) {
   if (config.mcp.enabled && ctx?.mcp?.transform) {
     let registered = false
     await ctx.mcp.transform((editor) => {
-      registered = editor.get?.("openviking")?.disabled !== true
-      if (registered) editor.set("openviking", createOpenVikingV2McpConfig(pluginRoot))
+      const existing = editor.get("openviking")
+      registered = existing?.disabled !== true
+      if (!existing) editor.set("openviking", createOpenVikingV2McpConfig(config))
     })
-    log("INFO", "mcp", "Registered OpenViking MCP server for OpenCode v2")
     if (ctx?.skill?.transform) {
       const skills = await loadBundledSkills(openVikingSkillsDir(pluginRoot))
       // Transforms run again after setup, so read the MCP decision on each run.

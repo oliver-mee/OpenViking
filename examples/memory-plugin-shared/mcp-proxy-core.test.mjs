@@ -123,6 +123,65 @@ for (const [label, lineEnding] of [["CRLF", "\r\n"], ["LF", "\n"], ["CR", "\r"]]
   });
 }
 
+const modernMeta = {
+  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+  "io.modelcontextprotocol/clientCapabilities": { extensions: { "io.modelcontextprotocol/skills": {} } },
+};
+
+test("modern requests mirror the stdio envelope into HTTP headers without initialize", async () => {
+  await withServer((_req, res, { body }) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(jsonRpc(body.id)));
+  }, async ({ url, requests }) => {
+    const { proxy, messages } = makeProxy({ url });
+    const uri = "skill://ov-resources/SKILL.md";
+    for (const [method, params, name] of [
+      ["server/discover", {}],
+      ["skills/list", {}],
+      ["skills/get", { uri: "skill://ov-resources" }],
+      ["resources/read", { uri }, uri],
+      ["tools/call", { name: "read", arguments: { uri } }, "read"],
+      ["prompts/get", { name: "你好" }, "=?base64?5L2g5aW9?="],
+    ]) {
+      const id = requests.length;
+      const input = { jsonrpc: "2.0", id, method, params: { ...params, _meta: modernMeta } };
+      await proxy.handleMessage(input);
+      const { headers, body } = requests[id];
+      assert.deepEqual(body, input);
+      assert.equal(headers["mcp-protocol-version"], "2026-07-28");
+      assert.equal(headers["mcp-method"], method);
+      assert.equal(headers["mcp-name"], name);
+      assert.equal(headers.authorization, "Bearer test-key");
+      assert.equal(headers["x-openviking-actor-peer"], "peer-a");
+      assert.equal(headers["mcp-session-id"], undefined);
+    }
+    assert.deepEqual(await messages(), requests.map(({ body }) => jsonRpc(body.id)));
+  });
+});
+
+test("a discovery rejection reaches stdio and leaves legacy fallback negotiation intact", async () => {
+  const error = { code: -32601, message: "Method not found" };
+  await withServer((_req, res, { body }) => {
+    if (body.method === "server/discover") {
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: null, error }));
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json", "mcp-session-id": "legacy" });
+    res.end(JSON.stringify(jsonRpc(body.id, { protocolVersion: "2025-11-25" })));
+  }, async ({ url, requests }) => {
+    const { proxy, messages } = makeProxy({ url });
+    await proxy.handleMessage({ jsonrpc: "2.0", id: 1, method: "server/discover", params: { _meta: modernMeta } });
+    assert.deepEqual(await messages(), [{ jsonrpc: "2.0", id: 1, error }]);
+    await proxy.handleMessage({ jsonrpc: "2.0", id: 2, method: "initialize", params: { protocolVersion: "2025-11-25" } });
+    await proxy.handleMessage({ jsonrpc: "2.0", id: 3, method: "tools/list" });
+    assert.equal(requests[1].headers["mcp-protocol-version"], "2025-06-18");
+    assert.equal(requests[2].headers["mcp-protocol-version"], "2025-11-25");
+    assert.equal(requests[2].headers["mcp-session-id"], "legacy");
+    assert.equal(requests[2].headers["mcp-method"], undefined);
+  });
+});
+
 test("never forwards the client's un-negotiated protocol version header", async () => {
   await withServer((_req, res, entry) => {
     // Strict upstreams 400 on unsupported MCP-Protocol-Version before
