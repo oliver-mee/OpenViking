@@ -30,6 +30,7 @@ from openviking.server.skill_history import (
     read_skill_history,
     record_skill_change,
     skill_history_summary,
+    skill_manifest_hash,
     skill_package_hash,
 )
 from openviking.server.skill_package_update import clear_skill_package_contents
@@ -44,6 +45,7 @@ from openviking.service.task_tracker_concurrency import run_to_completion
 from openviking.telemetry import TelemetryRequest
 from openviking.utils.skill_processor import validate_skill_name
 from openviking_cli.exceptions import (
+    ConflictError,
     InvalidArgumentError,
     NotFoundError,
     ResourceExhaustedError,
@@ -757,6 +759,21 @@ async def get_skill(
     return Response(status="ok", result=result)
 
 
+def _legacy_package_hash(package: Path, source: bytes) -> str:
+    """Compare pre-checkpoint installs using the same SKILL.md rendering and history digest."""
+    manifest = [{"path": SOURCE_METADATA_FILENAME, "sha256": hashlib.sha256(source).hexdigest()}]
+    for path in package.rglob("*"):
+        if not path.is_file() or path.name in {".abstract.md", ".overview.md"}:
+            continue
+        relative = path.relative_to(package).as_posix()
+        if relative == "SKILL.md":
+            data = SkillLoader.to_skill_md(SkillLoader.load(str(path))).encode()
+        else:
+            data = path.read_bytes()
+        manifest.append({"path": relative, "sha256": hashlib.sha256(data).hexdigest()})
+    return skill_manifest_hash(manifest)
+
+
 @router.put("/{skill_name}")
 async def update_skill(
     http_request: Request,
@@ -794,15 +811,15 @@ async def update_skill(
             source_metadata["original_filename"] = resolved.original_filename
 
     git_source = None
+    recorded = None
     if request.from_source:
-        git_source = await read_skill_source_metadata(service, _ctx, root_uri)
-        if git_source.get("type") != "git":
+        recorded = await read_skill_source_metadata(service, _ctx, root_uri)
+        if recorded.get("type") != "git":
             raise InvalidArgumentError(
                 "Skill has no recorded Git source; supply content or an upload"
             )
         git_source = {
-            key: git_source.get(key)
-            for key in ("type", "source", "clone_url", "ref_name", "subdir")
+            key: recorded.get(key) for key in ("type", "source", "clone_url", "ref_name", "subdir")
         }
         data = git_source.get("clone_url")
 
@@ -823,8 +840,8 @@ async def update_skill(
             cleanup_warnings.append(warning)
             logger.warning(warning, exc_info=True)
 
-        async def prepare_replacement() -> None:
-            nonlocal update_lease, privacy_lease, before_hash
+        async def lock_package() -> None:
+            nonlocal update_lease, before_hash
             update_lease = await viking_fs._async_agfs.pathlock_acquire_tree(
                 viking_fs._uri_to_path(root_uri, ctx=_ctx)
             )
@@ -832,7 +849,14 @@ async def update_skill(
             # Recheck the installed definition under the lock.
             if not await viking_fs.exists(f"{root_uri}/SKILL.md", ctx=_ctx):
                 raise NotFoundError(root_uri, "skill")
+            if recorded and recorded != await read_skill_source_metadata(service, _ctx, root_uri):
+                raise ConflictError("Skill source changed during refresh", root_uri)
             before_hash = await skill_package_hash(viking_fs, _ctx, root_uri)
+
+        async def prepare_replacement() -> None:
+            nonlocal privacy_lease
+            if update_lease is None:
+                await lock_package()
             if privacy is not None:
                 # Always acquire package then config, and keep both locks
                 # until this update's writes have finished.
@@ -880,6 +904,8 @@ async def update_skill(
                 allow_local_path_resolution=allow_local_path_resolution,
                 source_metadata=source_metadata,
                 git_source=git_source,
+                previous_commit=recorded.get("commit") if recorded else None,
+                previous_tree=recorded.get("tree") if recorded else None,
             ) as targets:
                 if len(targets) > 1:
                     targets = [
@@ -888,6 +914,26 @@ async def update_skill(
                 if len(targets) != 1:
                     raise InvalidArgumentError("Update source must identify exactly one skill")
                 skill_data, skill_source = targets[0]
+                if recorded and (skill_data is None or not recorded.get("tree")):
+                    await run_to_completion(lock_package)
+                    if skill_data is None:
+                        unchanged = True
+                    else:
+                        source = await viking_fs.read_file_bytes(
+                            f"{root_uri}/{SOURCE_METADATA_FILENAME}", ctx=_ctx
+                        )
+                        unchanged = before_hash == await asyncio.to_thread(
+                            _legacy_package_hash, skill_data, source
+                        )
+                    if unchanged:
+                        return {
+                            "status": "success",
+                            "action": "unchanged",
+                            "name": skill_name,
+                            "uri": root_uri,
+                            "root_uri": root_uri,
+                            "current_revision": before_hash,
+                        }
                 preparation = await service.resources._skill_processor.prepare_skill_processing(  # noqa: SLF001
                     skill_data,
                     ctx=_ctx,

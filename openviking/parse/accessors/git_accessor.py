@@ -17,7 +17,7 @@ import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
-from typing import Optional, Tuple, Union
+from typing import Callable, Optional, Tuple, Union
 from urllib.parse import quote, urlparse
 
 from openviking.observability.log_safety import safe_path_for_log, safe_uri_for_log
@@ -160,7 +160,9 @@ class GitAccessor(DataAccessor):
             repo_name = "repository"
             local_dir = Path(temp_local_dir)
 
-            if source_str.startswith("git@"):
+            if kwargs.get("select_paths") and source_str.startswith("git@github.com:"):
+                repo_url = source_str
+            if source_str.startswith("git@") and repo_url is None:
                 # git@ SSH URL
                 repo_name = await self._git_clone(
                     source_str,
@@ -196,7 +198,24 @@ class GitAccessor(DataAccessor):
                 # Fetch an immutable per-SHA archive when resolved; fall back to
                 # the moving branch/commit name only when no revision was supplied.
                 download_ref = resolved_sha or commit or branch
-                if self._is_github_url(repo_url) and auth_config is None:
+                select_paths = kwargs.get("select_paths")
+                if select_paths and (
+                    urlparse(repo_url).hostname == "github.com"
+                    or repo_url.startswith("git@github.com:")
+                ):
+                    repo_name = self._get_repo_name(repo_url)
+                    resolved_sha = await self._checkout_selected(
+                        repo_url,
+                        local_dir,
+                        download_ref or "HEAD",
+                        kwargs.get("subdir", ""),
+                        select_paths,
+                        kwargs.get("previous_commit"),
+                        github_token,
+                        git_env,
+                        request_validator,
+                    )
+                elif self._is_github_url(repo_url) and auth_config is None:
                     # Try GitHub ZIP API first, fall back to git clone
                     try:
                         local_dir, repo_name = await self._github_zip_download(
@@ -445,6 +464,7 @@ class GitAccessor(DataAccessor):
         args: list[str],
         cwd: Optional[str] = None,
         env: Optional[dict[str, str]] = None,
+        stdin: Optional[bytes] = None,
     ) -> str:
         """Run a git command."""
         process_kwargs = {
@@ -452,6 +472,8 @@ class GitAccessor(DataAccessor):
             "stdout": asyncio.subprocess.PIPE,
             "stderr": asyncio.subprocess.PIPE,
         }
+        if stdin is not None:
+            process_kwargs["stdin"] = asyncio.subprocess.PIPE
         if env is not None:
             process_kwargs["env"] = env
         if os.name == "posix":
@@ -462,7 +484,7 @@ class GitAccessor(DataAccessor):
             process_kwargs["start_new_session"] = True
         proc = await asyncio.create_subprocess_exec(*args, **process_kwargs)
         try:
-            stdout, stderr = await proc.communicate()
+            stdout, stderr = await proc.communicate(stdin)
         except BaseException:
             await self._terminate_git_process(proc)
             raise
@@ -565,6 +587,115 @@ class GitAccessor(DataAccessor):
         # Exclusive creation also rejects a symlink inserted after unlink.
         with marker.open("x", encoding="utf-8") as file:
             file.write(url)
+
+    async def _checkout_selected(
+        self,
+        url: str,
+        directory: Path,
+        ref: str,
+        subdir: str,
+        select_paths: Callable[[dict[str, str]], list[str]],
+        previous_commit: Optional[str],
+        github_token: Optional[str],
+        env: Optional[dict[str, str]],
+        request_validator: Optional[RequestValidator],
+    ) -> str:
+        """Fetch tree objects first, then batch the selected blobs in one checkout."""
+        network_env = overlay_parser_subprocess_env(
+            ParserNetworkContext(ParserNetworkOperation.GIT_COMMAND, url),
+            env,
+            request_validator=request_validator,
+        )
+
+        async def git(*args: str, stdin: Optional[bytes] = None) -> str:
+            return await self._run_git(
+                ["git", "--literal-pathspecs", *args],
+                cwd=str(directory),
+                env=network_env,
+                stdin=stdin,
+            )
+
+        # A stored ref is one revision, never a fetch refspec or an option.
+        if ref.startswith(("-", "+", "^")):
+            raise InvalidArgumentError("Invalid Git skill ref")
+        await git("check-ref-format", f"refs/heads/{ref}")
+        await git("init", "-q")
+        await git("remote", "add", "origin", url)
+        filter_spec = "tree:0" if previous_commit else "blob:none"
+        fetch = ("fetch", "--depth=1", f"--filter={filter_spec}", "--no-tags", "origin")
+        try:
+            await git(*fetch, ref)
+        except RuntimeError:
+            # Git accepts named refs or full object IDs. GitHub tree URLs also accept short IDs.
+            if not is_git_commit_sha(ref) or len(ref) == 40 or not is_git_https_url(url):
+                raise
+
+            def expand_commit() -> str:
+                repo = urlparse(url).path.strip("/").removesuffix(".git")
+                api = f"https://api.github.com/repos/{repo}/commits/{ref}"
+                request = urllib.request.Request(
+                    api, headers={"Accept": "application/vnd.github.sha"}
+                )
+                if github_token:
+                    request.add_unredirected_header("Authorization", f"Bearer {github_token}")
+                context = ParserNetworkContext(ParserNetworkOperation.GIT_ARCHIVE, api)
+                with open_parser_url(
+                    context, request, request_validator=request_validator
+                ) as response:
+                    sha = response.read(41).decode().strip().lower()
+                if len(sha) != 40 or not is_git_commit_sha(sha) or not sha.startswith(ref.lower()):
+                    raise InvalidArgumentError("Invalid GitHub commit")
+                return sha
+
+            await git(*fetch, await asyncio.to_thread(expand_commit))
+        commit = await git("rev-parse", "FETCH_HEAD^{commit}")
+        if commit == previous_commit:
+            return commit
+        root = await git("rev-parse", "FETCH_HEAD^{tree}")
+        listing = await git("ls-tree", "-rtz", "FETCH_HEAD", "--", subdir or ".")
+
+        def select() -> list[str]:
+            objects = {".": root}
+            for entry in listing.rstrip("\0").split("\0"):
+                if entry:
+                    header, path = entry.split("\t", 1)
+                    objects[path] = header.split()[2]
+            return select_paths(objects)
+
+        paths = await asyncio.to_thread(select)
+        if paths:
+            # A NUL-delimited file handles arbitrary names and large skill collections.
+            spec = directory / ".git" / "selected-paths"
+            spec.write_bytes(b"\0".join(os.fsencode(path) for path in paths))
+            await git(
+                "restore",
+                "--source=FETCH_HEAD",
+                "--staged",
+                f"--pathspec-from-file={spec}",
+                "--pathspec-file-nul",
+            )
+            # A worktree restore alone may issue one lazy network fetch per file.
+            index = await git("ls-files", "--stage", "-z")
+            blobs = {
+                item.split(" ", 2)[1]
+                for item in index.split("\0")
+                if item and not item.startswith("160000 ")
+            }
+            if blobs:
+                await git(
+                    "-c",
+                    "fetch.negotiationAlgorithm=noop",
+                    "fetch",
+                    "origin",
+                    "--no-tags",
+                    "--no-write-fetch-head",
+                    "--recurse-submodules=no",
+                    "--filter=blob:none",
+                    "--stdin",
+                    stdin="\n".join(blobs).encode(),
+                )
+            await git("checkout-index", "--all")
+        return commit
 
     async def _git_clone(
         self,

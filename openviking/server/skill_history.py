@@ -100,6 +100,10 @@ async def skill_package_hash(viking_fs, ctx: RequestContext, root_uri: str) -> s
         path = uri[len(prefix) :] if uri.startswith(prefix) else uri.rsplit("/", 1)[-1]
         data = await viking_fs.read_file_bytes(uri, ctx=ctx)
         manifest.append({"path": path, "sha256": hashlib.sha256(data).hexdigest()})
+    return skill_manifest_hash(manifest)
+
+
+def skill_manifest_hash(manifest: list[dict[str, str]]) -> str:
     manifest.sort(key=lambda item: item["path"])
     payload = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
