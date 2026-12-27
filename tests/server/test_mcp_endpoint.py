@@ -653,6 +653,7 @@ async def test_find_tool_skill_only_searches_both_skill_roots(service, monkeypat
                 "reviewer": ["user:review"],
                 "shared": ["agent:review"],
                 "both": ["user:review", "agent:review"],
+                "partial": ["user:review", "agent:review", "user:absent"],
                 "empty": [],
             }
         )
@@ -671,10 +672,11 @@ async def test_find_tool_skill_only_searches_both_skill_roots(service, monkeypat
             assert shared_root in result and private_root not in result
         result = await search(query=query, mode="context", context_type="skill")
         assert shared_root in result and private_root not in result
-        ctx.actor_peer_id = "both"
-        result = await mcp_endpoint.find(query=query, context_type="skill")
-        assert "Found 2 item(s)" in result
-        assert shared_root in result and private_root in result
+        for peer in ("both", "partial"):
+            ctx.actor_peer_id = peer
+            result = await mcp_endpoint.find(query=query, context_type="skill")
+            assert "Found 2 item(s)" in result
+            assert shared_root in result and private_root in result
         ctx.actor_peer_id = "empty"
         assert (
             await mcp_endpoint.find(query=query, context_type="skill")
