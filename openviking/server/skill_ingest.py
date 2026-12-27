@@ -20,6 +20,7 @@ from openviking.server.telemetry import run_operation
 from openviking.server.temp_upload_store import TempUploadStore
 from openviking.service.skill_sources import describe_skill_sources, resolve_skill_source
 from openviking.telemetry import TelemetryRequest
+from openviking_cli.exceptions import InvalidArgumentError
 
 
 async def install_skills(
@@ -51,6 +52,12 @@ async def install_skills(
     ) as targets:
         if list_only:
             return await asyncio.to_thread(describe_skill_sources, targets)
+        if len(targets) > 1 and any((meta or {}).get("tree") for _, meta in targets):
+            preview = await asyncio.to_thread(describe_skill_sources, targets)
+            if any(item.get("invalid") for item in preview["skills"]):
+                raise InvalidArgumentError(
+                    "Invalid SKILL.md in source. Select valid skills to install."
+                )
         installed = []
         for skill_data, skill_source in targets:
 

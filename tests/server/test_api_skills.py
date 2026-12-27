@@ -625,6 +625,9 @@ async def test_github_skill_selection_and_source_refresh(client, monkeypatch, tm
     listing = await client.post(endpoint, json={"data": repo, "list_only": True})
     assert listing.json()["result"]["total"] == 2
     assert listing.json()["result"]["skills"][0]["invalid"] is True
+    mixed = await client.post(endpoint, json={**request, "skills": ["sample", "other"]})
+    assert mixed.status_code == 400
+    assert (await client.get(endpoint + "/sample")).status_code == 404
     preview = await client.post(endpoint, json={**request, "list_only": True})
     assert preview.json()["result"]["total"] == 1
     installed = await client.post(endpoint, json={**request, "wait": True})
@@ -657,6 +660,32 @@ async def test_github_skill_selection_and_source_refresh(client, monkeypatch, tm
     assert refreshed["source"]["ref_name"] == "feature/foo"
     assert len(refreshed["history"]) == 2
 
+    async def fail(*args, **kwargs):
+        raise RuntimeError("injected failure")
+
+    asset.write_bytes(b"third")
+    commit()
+    with monkeypatch.context() as fault:
+        fault.setattr(
+            "openviking.utils.skill_processor.SkillProcessor._enqueue_skill_package", fail
+        )
+        failed = await client.put(endpoint + "/sample", json=update)
+        assert failed.status_code == 500
+    retry = await client.put(endpoint + "/sample", json=update)
+    assert retry.json()["result"]["action"] == "update"
+    assert any(q["processed"] for q in retry.json()["result"]["queue_status"].values())
+    assert (await client.put(endpoint + "/sample", json=update)).json()["result"][
+        "action"
+    ] == "unchanged"
+
+    asset.unlink()
+    commit()
+    overlay = await client.post(endpoint, json={**request, "wait": True})
+    assert overlay.status_code == 200
+    replacement = await client.put(endpoint + "/sample", json=update)
+    assert replacement.json()["result"]["action"] == "update"
+    assert "data.bin" not in {item["name"] for item in (await detail())["files"]}
+
     # Existing installations have only a URL, ref and folder, without a tree checkpoint.
     legacy = await client.post(
         endpoint,
@@ -676,6 +705,13 @@ async def test_github_skill_selection_and_source_refresh(client, monkeypatch, tm
     (remote / "legacy").mkdir()
     (remote / "legacy" / "SKILL.md").write_text(_skill_md("legacy", "Legacy"))
     commit()
+    with monkeypatch.context() as fault:
+        fault.setattr("openviking.server.skill_source_metadata.write_skill_source_metadata", fail)
+        failed = await client.put(endpoint + "/legacy", json=update)
+        assert failed.status_code == 500
+    retry = await client.put(endpoint + "/legacy", json=update)
+    assert retry.json()["result"]["action"] == "update"
+    assert any(q["processed"] for q in retry.json()["result"]["queue_status"].values())
     unchanged = await client.put(endpoint + "/legacy", json=update)
     assert unchanged.json()["result"]["action"] == "unchanged"
 

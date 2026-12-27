@@ -100,13 +100,41 @@ async def skill_package_hash(viking_fs, ctx: RequestContext, root_uri: str) -> s
         path = uri[len(prefix) :] if uri.startswith(prefix) else uri.rsplit("/", 1)[-1]
         data = await viking_fs.read_file_bytes(uri, ctx=ctx)
         manifest.append({"path": path, "sha256": hashlib.sha256(data).hexdigest()})
-    return skill_manifest_hash(manifest)
-
-
-def skill_manifest_hash(manifest: list[dict[str, str]]) -> str:
     manifest.sort(key=lambda item: item["path"])
     payload = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
+
+
+async def invalidate_skill_index(viking_fs, ctx, root_uri, history, *, lease_ref=None):
+    """Revoke both queued and completed checkpoints before changing any package files."""
+    if history and history.pop("git_index", None):
+        await viking_fs.write_file(
+            _history_uri(root_uri),
+            json.dumps(history, ensure_ascii=False, indent=2, sort_keys=True),
+            ctx=ctx,
+            lease_ref=lease_ref,
+        )
+
+
+async def confirm_skill_index(viking_fs, ctx, root_uri, task_id, *, locked=False):
+    """A late completion must never certify a newer installation of the same skill."""
+    lease = None
+    if not locked:
+        lease = await viking_fs._async_agfs.pathlock_acquire_tree(
+            viking_fs._uri_to_path(root_uri, ctx=ctx), timeout_secs=30.0
+        )
+    try:
+        history = await read_skill_history(viking_fs, ctx, root_uri)
+        if history and history.get("git_index") == {"pending": task_id}:
+            history["git_index"] = {"revision": history["current_revision"]}
+            await viking_fs.write_file(
+                _history_uri(root_uri),
+                json.dumps(history, ensure_ascii=False, indent=2, sort_keys=True),
+                ctx=ctx,
+            )
+    finally:
+        if lease is not None:
+            await viking_fs._async_agfs.pathlock_release(lease)
 
 
 async def record_skill_change(
@@ -118,6 +146,7 @@ async def record_skill_change(
     request_id: Optional[str],
     before_hash: Optional[str],
     after_hash: Optional[str],
+    git_task_id: Optional[str] = None,
     lease_ref: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Append one event while preserving the original creator and owner."""
@@ -134,6 +163,9 @@ async def record_skill_change(
     record["updated_at"] = occurred_at
     record["current_revision"] = after_hash
     record["deleted"] = operation == "delete"
+    record.pop("git_index", None)
+    if git_task_id:
+        record["git_index"] = {"pending": git_task_id}
     record["events"].append(
         {
             "event_id": str(uuid.uuid4()),
