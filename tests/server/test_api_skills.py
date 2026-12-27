@@ -737,6 +737,22 @@ async def test_github_skill_selection_and_source_refresh(client, monkeypatch, tm
         assert refresh.json()["result"]["action"] == "update"
         assert "shared.bin" in {item["name"] for item in (await detail())["files"]}
 
+    # A non-Git source replaces Git tracking even if its keys overlap.
+    edited = await client.put(
+        endpoint + "/sample",
+        json={
+            "data": _skill_md("sample", "Local replacement"),
+            "source_metadata": {"links": ["local"]},
+            "wait": True,
+        },
+    )
+    assert edited.status_code == 200, edited.text
+    local = await detail()
+    assert local["source"]["links"] == ["local"]
+    assert "clone_url" not in local["source"]
+    assert (await client.put(endpoint + "/sample", json=update)).status_code == 400
+    assert (await detail())["history"] == local["history"]
+
     # Existing installations have only a URL, ref and folder, without a tree checkpoint.
     legacy = await client.post(
         endpoint,
