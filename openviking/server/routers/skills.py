@@ -5,6 +5,7 @@
 import asyncio
 import hashlib
 import json
+import re
 import shutil
 import uuid
 from contextlib import asynccontextmanager
@@ -372,6 +373,27 @@ async def _list_skill_files(
     return entries
 
 
+def _mcp_skill_markdown(data: bytes) -> bytes:
+    """Render the visible header in the MCP SDK's YAML subset, keeping the body verbatim."""
+    from fastmcp.skills import Skill
+
+    # Use FastMCP's strict parser before rewriting, including its duplicate-key checks.
+    header = Skill.from_files({"SKILL.md": data}).frontmatter
+    fields = header.root
+    if header.metadata:
+        fields["metadata"] = {
+            key: value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+            for key, value in header.metadata.items()
+        }
+    # JSON flow values keep quotes, newlines and nested data on one physical line.
+    rendered = "\n".join(
+        f"{json.dumps(key)}: {json.dumps(value, ensure_ascii=False)}"
+        for key, value in fields.items()
+    )
+    _, body = re.split(rb"\n---(?:\r?\n|$)", data, maxsplit=1)
+    return f"---\n{rendered}\n---\n".encode() + body
+
+
 async def _skill_manifest_with_integrity(
     service,
     ctx: RequestContext,
@@ -441,6 +463,10 @@ async def _skill_manifest_with_integrity(
                     pass
                 else:
                     data = (await service.fs.make_visible(uri, text, ctx)).encode("utf-8")
+                if path == "SKILL.md":
+                    data = _mcp_skill_markdown(data)
+                if len(data) > max_file_bytes:
+                    raise ResourceExhaustedError(f"Exported skill file exceeds size limit: {path}")
                 public_files[path] = data
             item["size"] = len(data)
             item["sha256"] = hashlib.sha256(data).hexdigest()

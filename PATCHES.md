@@ -42,4 +42,6 @@ The previous deploy tip was `3148abd9a885febf38761c86f097201ac93a0745` (base
 
 | 0.5.7+ome.7 | Local-only stored skill discovery. Select private and shared packages per peer for native MCP, legacy resources and skill search. |
 
+| 0.5.7+ome.8 | Local-only MCP skill export. Render client-compatible YAML before hashing the visible package. Preserve the stored source, instruction body and assets. |
+
 Release instructions are in [DEPLOYMENT.md](DEPLOYMENT.md).

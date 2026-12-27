@@ -100,6 +100,11 @@ reads and the REST skills API stay unchanged.
 Use the returned `skill://stored/<revision>/<scope>/<name>/SKILL.md` URI.
 A package change invalidates previous file URIs. Refresh the catalogue to
 get the new revision. FastMCP validates the visible files on each request.
+OpenCode 2.6.7 rejects nested metadata values and multiline quoted YAML.
+The MCP export writes each header field on one line and encodes non-string
+metadata values as JSON strings before calculating file sizes, digests and
+the revision. The instruction body, package assets and stored source stay
+unchanged. Explicit OpenViking reads still return the original header.
 Hidden files, generated summaries and source metadata stay out of the
 catalogue. Missing, inaccessible or invalid packages are omitted.
 In OpenCode, check the server-qualified IDs in `/api/skill`. The first ACP
