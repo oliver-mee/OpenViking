@@ -487,7 +487,9 @@ class GitAccessor(DataAccessor):
             process_kwargs["start_new_session"] = True
         proc = await asyncio.create_subprocess_exec(*args, **process_kwargs)
         try:
-            stdout, stderr = await proc.communicate(stdin)
+            stdout, stderr = (
+                await proc.communicate() if stdin is None else await proc.communicate(stdin)
+            )
         except BaseException:
             await self._terminate_git_process(proc)
             raise
