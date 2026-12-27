@@ -45,14 +45,7 @@ def parse_git_skill_source(source: str) -> dict:
     }
 
 
-def _skill_paths(root: Path, names: list[str], repo_root: Path | None) -> list[Path]:
-    paths = []
-    # A SKILL.md owns its whole subtree, including nested SKILL.md attachments.
-    for directory, dirs, files in os.walk(root):
-        dirs[:] = sorted(name for name in dirs if name != ".git")
-        if "SKILL.md" in files:
-            paths.append(Path(directory))
-            dirs.clear()
+def _select_paths(paths: list[Path], names: list[str]) -> list[Path]:
     if not paths:
         raise InvalidArgumentError("No SKILL.md found in the skill source")
     names = list(dict.fromkeys(name.strip() for name in names))
@@ -67,6 +60,18 @@ def _skill_paths(root: Path, names: list[str], repo_root: Path | None) -> list[P
                     f"Skill '{name}' must identify exactly one source directory"
                 )
             selected.append(matches[0])
+    return selected
+
+
+def _skill_paths(root: Path, names: list[str], repo_root: Path | None) -> list[Path]:
+    paths = []
+    # A SKILL.md owns its whole subtree, including nested SKILL.md attachments.
+    for directory, dirs, files in os.walk(root):
+        dirs[:] = sorted(name for name in dirs if name != ".git")
+        if "SKILL.md" in files:
+            paths.append(Path(directory))
+            dirs.clear()
+    selected = _select_paths(paths, names)
     if repo_root is not None:
         # A cloned symlink must never import files outside the repository.
         for path in selected:
@@ -84,16 +89,21 @@ async def resolve_skill_source(
     allow_local_path_resolution: bool = False,
     source_metadata: dict | None = None,
     git_source: dict | None = None,
+    list_only: bool = False,
+    previous_commit: str | None = None,
+    previous_tree: str | None = None,
 ):
     """Yield (skill data, source metadata) pairs; retain files until processing ends.
 
     Only trusted temp uploads may resolve local paths. Recorded Git metadata is
     accepted for updates, but is validated again before any network or file I/O.
+    An unchanged tracked tree yields None instead of downloading the package.
     """
     resource = None
     repo_root = None
     cleanup_path = None
     names = names or []
+    trees = {}
     try:
         if (
             isinstance(data, str)
@@ -114,7 +124,35 @@ async def resolve_skill_source(
             ):
                 raise InvalidArgumentError("Skill source subdir must stay inside the repository")
             await asyncio.to_thread(ensure_public_remote_target, clone_url)
-            resource = await GitAccessor().access(clone_url, ref=git_source.get("ref_name"))
+
+            def select_paths(objects: dict[str, str]) -> list[str]:
+                roots = {
+                    Path(key).parent
+                    for key in objects
+                    if key.endswith("/SKILL.md") or key == "SKILL.md"
+                }
+                packages = sorted(path for path in roots if roots.isdisjoint(path.parents))
+                for path in _select_paths(packages, names):
+                    trees[path.as_posix()] = objects[path.as_posix()]
+                if previous_tree and trees.get(subdir) == previous_tree:
+                    return []
+                if list_only:
+                    return [(Path(path) / "SKILL.md").as_posix() for path in trees]
+                return list(trees)
+
+            resource = await GitAccessor().access(
+                clone_url,
+                ref=git_source.get("ref_name"),
+                subdir=subdir,
+                select_paths=select_paths,
+                previous_commit=previous_commit if previous_tree else None,
+            )
+            if previous_tree and (
+                trees.get(subdir) == previous_tree
+                or (previous_commit and resource.meta.get("resolved_head_sha") == previous_commit)
+            ):
+                yield [(None, git_source)]
+                return
             repo_root = resource.path.resolve()
             data = (repo_root / subdir).resolve()
             if not data.is_relative_to(repo_root) or not data.is_dir():
@@ -144,6 +182,9 @@ async def resolve_skill_source(
                     **git_source,
                     "subdir": path.relative_to(repo_root).as_posix(),
                 }
+                if trees:
+                    metadata["commit"] = resource.meta["resolved_head_sha"]
+                    metadata["tree"] = trees[metadata["subdir"]]
             targets.append((path, metadata))
         yield targets
     finally:
@@ -159,7 +200,21 @@ def describe_skill_sources(targets: list[tuple]) -> dict:
     for data, _metadata in targets:
         if not isinstance(data, Path):
             raise InvalidArgumentError("Listing skills requires a directory or Git source")
-        skill = SkillLoader.load(str(data / "SKILL.md" if data.is_dir() else data))
+        try:
+            skill = SkillLoader.load(str(data / "SKILL.md" if data.is_dir() else data))
+        except ValueError:
+            if len(targets) == 1 or not (_metadata or {}).get("tree"):
+                raise
+            # One invalid manifest must not hide the rest of a GitHub collection.
+            skills.append(
+                {
+                    "name": data.name,
+                    "path": data.name,
+                    "description": "Invalid SKILL.md. Select other packages to install.",
+                    "invalid": True,
+                }
+            )
+            continue
         skills.append(
             {"name": skill["name"], "description": skill["description"], "path": data.name}
         )

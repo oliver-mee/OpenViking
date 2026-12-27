@@ -45,6 +45,7 @@ async def install_skills(
     async with resolve_skill_source(
         data,
         names=names,
+        list_only=list_only,
         allow_local_path_resolution=allow_local_path_resolution,
         source_metadata=source_metadata,
     ) as targets:

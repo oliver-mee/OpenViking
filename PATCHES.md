@@ -36,4 +36,6 @@ The previous deploy tip was `3148abd9a885febf38761c86f097201ac93a0745` (base
 
 | 0.5.7+ome.4 | Local-only Orca prompt attribution. Trim bounded Orca context from user capture and recall in Claude Code, Codex, OpenCode and Hermes. Preserve the owner replies carried by item mail. A weekly Orca automation checks new captures for marker drift. |
 
+| 0.5.7+ome.5 | Local-only GitHub skill imports. Fetch selected package files or just their manifests. Record the installed commit and package tree in the source metadata. Skip unchanged source updates, including checks against older records. |
+
 Release instructions are in [DEPLOYMENT.md](DEPLOYMENT.md).

@@ -607,7 +607,7 @@ async def test_github_skill_selection_and_source_refresh(client, monkeypatch, tm
     asset.write_bytes(b"\x00\xff")
     other = remote / "skills" / "other"
     other.mkdir()
-    (other / "SKILL.md").write_text(_skill_md("other", "Other"))
+    (other / "SKILL.md").write_text("Invalid manifest")
     first = commit()
 
     repo = "https://github.com/acme/collection"
@@ -622,6 +622,9 @@ async def test_github_skill_selection_and_source_refresh(client, monkeypatch, tm
     monkeypatch.setattr(GitAccessor, "_github_zip_download", no_archive)
     endpoint = "/api/v1/skills"
     request = {"data": repo + "/tree/feature/foo/skills", "skills": ["sample"]}
+    listing = await client.post(endpoint, json={"data": repo, "list_only": True})
+    assert listing.json()["result"]["total"] == 2
+    assert listing.json()["result"]["skills"][0]["invalid"] is True
     preview = await client.post(endpoint, json={**request, "list_only": True})
     assert preview.json()["result"]["total"] == 1
     installed = await client.post(endpoint, json={**request, "wait": True})
@@ -635,9 +638,11 @@ async def test_github_skill_selection_and_source_refresh(client, monkeypatch, tm
     original = await detail()
     assert original["source"]["commit"] == first
     assert original["source"]["tree"] == git("rev-parse", "HEAD:skills/sample")
+    update = {"from_source": True, "wait": True}
+    same = await client.put(endpoint + "/sample", json=update)
+    assert same.json()["result"]["action"] == "unchanged"
     (other / "extra").write_text("unrelated change")
     commit()
-    update = {"from_source": True, "wait": True}
     unchanged = await client.put(endpoint + "/sample", json=update)
     assert unchanged.json()["result"]["action"] == "unchanged"
     assert "task_id" not in unchanged.json()["result"]
@@ -651,6 +656,28 @@ async def test_github_skill_selection_and_source_refresh(client, monkeypatch, tm
     assert refreshed["source"]["commit"] == changed_commit
     assert refreshed["source"]["ref_name"] == "feature/foo"
     assert len(refreshed["history"]) == 2
+
+    # Existing installations have only a URL, ref and folder, without a tree checkpoint.
+    legacy = await client.post(
+        endpoint,
+        json={
+            "data": _skill_md("legacy", "Legacy"),
+            "source_metadata": {
+                "type": "git",
+                "clone_url": repo,
+                "source": repo,
+                "ref_name": None,
+                "subdir": "legacy",
+            },
+            "wait": True,
+        },
+    )
+    assert legacy.status_code == 200
+    (remote / "legacy").mkdir()
+    (remote / "legacy" / "SKILL.md").write_text(_skill_md("legacy", "Legacy"))
+    commit()
+    unchanged = await client.put(endpoint + "/legacy", json=update)
+    assert unchanged.json()["result"]["action"] == "unchanged"
 
 
 @pytest.mark.usefixtures("public_resource_dns")
