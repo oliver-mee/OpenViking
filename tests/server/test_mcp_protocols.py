@@ -5,6 +5,7 @@ No production credentials, model calls or storage are used.
 """
 
 import asyncio
+import hashlib
 import json
 import socket
 from types import SimpleNamespace
@@ -369,6 +370,44 @@ async def test_http_cancellation_contract_and_subsequent_identity(
         identity_reset and request_reset
         for _, identity_reset, request_reset in protocol_server.trace.resets
     )
+
+
+async def test_peer_skill_export_matches_the_listed_manifest(protocol_server, service, monkeypatch):
+    config = ServerConfig(peer_skills={"personal": ["user:guide"]})
+    monkeypatch.setattr(endpoint, "get_server_config", lambda: config)
+    fs = service.viking_fs
+    owner = RequestContext(UserIdentifier("account-alpha", "alpha"), Role.ROOT)
+    uri = "viking://user/alpha/skills/guide/SKILL.md"
+    body = "\nRead refs/a.txt — unchanged.\n---\nAnother section.\n"
+    source = (
+        "---\nname: guide\ndescription: Example\nallowed-tools: Read\ntags: [one, two]\n"
+        "metadata:\n  tools: {bins: [tool]}\n  host: {enabled: true}\n"
+        "  note: 'long quoted\n    value'\n---\n" + body
+    )
+    await fs.write_file(uri, source, ctx=owner)
+    async with client_for(protocol_server, "auto", skills=True, peer="personal") as client:
+        entry = next(s for s in await client.list_skills() if "/stored/" in s.uri)
+        assert entry.frontmatter.root["tags"] == ["one", "two"]
+        assert entry.frontmatter.allowed_tools == "Read"
+        metadata = entry.frontmatter.metadata
+        assert metadata["note"] == "long quoted value"
+        assert json.loads(metadata["tools"]) == {"bins": ["tool"]}
+        assert json.loads(metadata["host"]) == {"enabled": True}
+        data = (await client.read_skill(entry.uri)).files["SKILL.md"]
+        assert b"long quoted value" in data
+        assert data.endswith(body.encode())
+        manifest = (await client.get_skill_mcp(entry.uri)).skill
+        assert manifest.frontmatter == entry.frontmatter
+        assert manifest.resources[0].size == len(data)
+        assert manifest.resources[0].digest == "sha256:" + hashlib.sha256(data).hexdigest()
+        assert await fs.read_file_bytes(uri, ctx=owner) == source.encode()
+
+        # Equivalent YAML produces the same exported bytes and revision.
+        await fs.write_file(uri, source.replace("quoted\n    value", "quoted value"), ctx=owner)
+        assert (await client.read_skill(entry.uri)).files["SKILL.md"] == data
+        await fs.write_file(uri, source.replace("tool]", "other]"), ctx=owner)
+        with pytest.raises(MCPError):
+            await client.read_resource(entry.uri)
 
 
 async def test_peer_skill_packages(protocol_server, service, monkeypatch):
