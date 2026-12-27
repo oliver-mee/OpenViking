@@ -53,7 +53,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from openviking.core.namespace import AGENT_SKILLS_ROOT, canonical_user_root
+from openviking.core.namespace import canonical_user_root
 from openviking.core.path_variables import resolve_path_variables
 from openviking.core.retrieval_targets import default_target_directories
 from openviking.core.retrieval_types import SearchType
@@ -854,9 +854,8 @@ async def find(
     except ValueError as exc:
         raise InvalidArgumentError(str(exc)) from exc
     service = get_service()
-    ctx = _get_ctx()
-    roots = _peer_skill_roots(ctx)
-    peer_filter = _peer_skill_filter(roots)
+    ctx = _skill_search_context(_get_ctx())
+    peer_filter = _peer_skill_filter(ctx.skill_discovery_roots)
     context_filter = resolve_search_filter(
         request_filter=peer_filter,
         context_type=context_type,
@@ -871,8 +870,6 @@ async def find(
     elif skill_only:
         # The generic default targets stop at the user root and miss viking://agent/skills.
         target_uri = default_target_directories(ctx, context_type=ContextType.SKILL)
-    elif roots and "agent" in roots.values() and ctx.role != Role.ROOT:
-        target_uri = [*default_target_directories(ctx), AGENT_SKILLS_ROOT]
     # A query-less call is a filter-only listing, which package retrieval does not serve.
     if skill_only and query.strip():
         # A skill is indexed as a whole package, so an item-level find returns one hit per
@@ -1007,12 +1004,11 @@ async def search(
     except ValueError as exc:
         raise InvalidArgumentError(str(exc)) from exc
     service = get_service()
-    ctx = _get_ctx()
+    ctx = _skill_search_context(_get_ctx())
     if search_type == "keywords" and not query.strip():
         raise InvalidArgumentError("query must not be empty when search_type='keywords'")
-    roots = _peer_skill_roots(ctx)
     context_filter = resolve_search_filter(
-        request_filter=_peer_skill_filter(roots),
+        request_filter=_peer_skill_filter(ctx.skill_discovery_roots),
         context_type=context_type,
         since=None,
         until=None,
@@ -1113,8 +1109,6 @@ async def search(
 
     if target_uri:
         target_uri = _resolve_mcp_workspace_uri(target_uri, ctx)
-    elif roots and "agent" in roots.values() and ctx.role != Role.ROOT:
-        target_uri = [*default_target_directories(ctx), AGENT_SKILLS_ROOT]
     session = None
     # Intent off: skip session.load — SearchService will not scan session either.
     if session_id and service.search.is_intent_enabled():
@@ -3072,7 +3066,12 @@ def _peer_skill_roots(ctx: RequestContext) -> dict[str, str] | None:
     return roots
 
 
-def _peer_skill_filter(roots: dict[str, str] | None) -> dict | None:
+def _skill_search_context(ctx: RequestContext) -> RequestContext:
+    roots = _peer_skill_roots(ctx)
+    return ctx if roots is None else dataclasses.replace(ctx, skill_discovery_roots=tuple(roots))
+
+
+def _peer_skill_filter(roots: tuple[str, ...] | None) -> dict | None:
     if roots is None:
         return None
     other = {"op": "must_not", "field": "context_type", "conds": ["skill"]}

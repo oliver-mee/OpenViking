@@ -600,7 +600,8 @@ async def test_find_tool_skill_only_searches_both_skill_roots(service, monkeypat
             await service.viking_fs.write_file(
                 f"{root}/.abstract.md", "Shared package summary", ctx=DEFAULT_CTX
             )
-        for name in ("check.md", "other.md"):
+        # Two packages, twelve tied rows. A second page may repeat rows.
+        for name in ("check.md", "other.md", "a.md", "b.md", "c.md", "d.md"):
             uri = f"{root}/scripts/{name}"
             await service.viking_fs.write_file(uri, "# Implement the review", ctx=DEFAULT_CTX)
             await service.vikingdb_manager.upsert(
@@ -621,7 +622,7 @@ async def test_find_tool_skill_only_searches_both_skill_roots(service, monkeypat
     token = _mcp_ctx.set(ctx)
     try:
         result = await mcp_endpoint.find(
-            query=query, context_type="skill", read_content=True, level=[2]
+            query=query, context_type="skill", read_content=True, level=[2], limit=20
         )
         assert "Found 2 item(s)" in result
         for root, label in ((private_root, "Private review"), (shared_root, "Shared review")):
@@ -648,7 +649,12 @@ async def test_find_tool_skill_only_searches_both_skill_roots(service, monkeypat
         assert f"{shared_root}/SKILL.md" in filter_only and private_root not in filter_only
 
         config = SimpleNamespace(
-            peer_skills={"reviewer": ["user:review"], "shared": ["agent:review"], "empty": []}
+            peer_skills={
+                "reviewer": ["user:review"],
+                "shared": ["agent:review"],
+                "both": ["user:review", "agent:review"],
+                "empty": [],
+            }
         )
         monkeypatch.setattr(mcp_endpoint, "get_server_config", lambda: config)
         ctx.actor_peer_id = "reviewer"
@@ -663,6 +669,12 @@ async def test_find_tool_skill_only_searches_both_skill_roots(service, monkeypat
         for tool in (mcp_endpoint.find, search):
             result = await tool(query=query, context_type="skill")
             assert shared_root in result and private_root not in result
+        result = await search(query=query, mode="context", context_type="skill")
+        assert shared_root in result and private_root not in result
+        ctx.actor_peer_id = "both"
+        result = await mcp_endpoint.find(query=query, context_type="skill")
+        assert "Found 2 item(s)" in result
+        assert shared_root in result and private_root in result
         ctx.actor_peer_id = "empty"
         assert (
             await mcp_endpoint.find(query=query, context_type="skill")

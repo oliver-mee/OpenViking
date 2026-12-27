@@ -80,7 +80,12 @@ def default_target_directories(
     if context_type == ContextType.SKILL:
         return _dedupe([*_default_skill_targets(ctx), AGENT_SKILLS_ROOT])
     if ctx.actor_peer_id:
-        return _dedupe(["viking://resources", *_default_user_root_targets(ctx)])
+        targets = ["viking://resources", *_default_user_root_targets(ctx)]
+        if any(
+            root.startswith(f"{AGENT_SKILLS_ROOT}/") for root in ctx.skill_discovery_roots or ()
+        ):
+            targets.append(AGENT_SKILLS_ROOT)
+        return _dedupe(targets)
     return [user_root, "viking://resources"]
 
 
