@@ -5,7 +5,7 @@ This plugin adds one unified OpenViking plugin for OpenCode:
 - OpenViking MCP tools for memory, resources, and code context
 - Persistent context, session synchronization, lifecycle commit, and automatic recall
 
-This is the only OpenCode plugin example maintained in this repository. It does not require the agent to use the `ov` command. Model tools are provided by the same stdio MCP proxy used by the other OpenViking plugins.
+This is the only OpenCode plugin example maintained in this repository. It does not require the agent to use the `ov` command. OpenCode connects directly to the server's Streamable HTTP MCP endpoint.
 
 User guide: [OpenCode](../../docs/en/agent-integrations/10-opencode.md). Shared behaviour (capture and commits, recall, session-start context, offline retries, subagents, compaction): [capability reference](../../docs/en/agent-integrations/16-capability-reference.md). OpenCode 1.x is not supported: the plugin writes one line saying so to its log and does nothing.
 
@@ -39,6 +39,8 @@ curl -fsSL https://openviking.ai/install | bash
 ```
 
 The installer copies the plugin into `~/.config/opencode/plugins/` as a local file plugin, writes the `openviking` MCP server entry into `~/.config/opencode/opencode.json`, and configures `~/.openviking/ovcli.conf`.
+
+The one-line installer writes a local stdio fallback. OpenCode honours that entry, including its Code Mode defaults. The proxy omits the actor header under broad recall. Git package installs without a configured server use direct HTTP and the workspace peer.
 
 ## Installation Method 2: Published Package
 
@@ -174,7 +176,7 @@ curl http://localhost:1933/health
 
 ## Available MCP Tools
 
-The plugin registers OpenViking's stdio MCP proxy through OpenCode config. The server's real `tools/list` response is the source of truth; OpenCode namespaces the tools as `openviking_*`.
+The plugin registers the resolved MCP URL and headers at runtime unless you already configured the server. Restart OpenCode after changing the key. The server's real `tools/list` response is the source of truth; OpenCode namespaces the tools as `openviking_*`.
 
 - If an agent tries to use OpenCode's local `read`, `glob`, or `grep` tools on a `viking://` URI, the plugin blocks that call and points it to the MCP tools.
 - A `bash` command that contains a `viking://` URI still runs; the plugin appends a notice pointing to the MCP tools to its output, which the agent can ignore when the URI is intentional.

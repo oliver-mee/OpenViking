@@ -71,6 +71,25 @@ function isRequest(message) {
   return Object.prototype.hasOwnProperty.call(message || {}, "id");
 }
 
+// Modern stdio requests carry their own version. Streamable HTTP also
+// requires routing headers that match this exact envelope, even on discovery.
+function requestVersion(message) {
+  const version = message.params?._meta?.["io.modelcontextprotocol/protocolVersion"];
+  return message.method !== "initialize" && typeof version === "string" ? version : "";
+}
+
+function routingHeaders({ method, params }, version) {
+  const headers = { "MCP-Protocol-Version": version, "Mcp-Method": method };
+  const name = method === "resources/read" ? params.uri
+    : method === "tools/call" || method === "prompts/get" ? params.name : undefined;
+  if (typeof name === "string") {
+    // Match MCP's UTF-8 encoding for values HTTP would trim, reject or decode.
+    const plain = /^[\x20-\x7e]*$/.test(name) && name.trim() === name && !/^=\?base64\?.*\?=$/.test(name);
+    headers["Mcp-Name"] = plain ? name : `=?base64?${Buffer.from(name).toString("base64")}?=`;
+  }
+  return headers;
+}
+
 function messageId(message) {
   return isRequest(message) ? message.id : undefined;
 }
@@ -272,16 +291,16 @@ export function createOpenVikingMcpProxy({
     return true;
   }
 
-  function headersForRequest(includeSession = true) {
+  function headersForRequest(includeSession, routing = null) {
     const built = buildOvHeaders(proxyConfig, {
       actorPeerId: proxyConfig.peerId,
       extraHeaders: {
         "Accept": "application/json, text/event-stream",
-        // Always the proxy's current version (default, then server-negotiated) —
-        // never the client's un-negotiated ask, which strict upstreams reject
-        // with HTTP 400 before initialize negotiation can run.
-        "MCP-Protocol-Version": protocolVersion,
-        ...(includeSession && sessionId ? { "Mcp-Session-Id": sessionId } : {}),
+        // Legacy initialize must negotiate before sending the client's version.
+        ...(routing ?? {
+          "MCP-Protocol-Version": protocolVersion,
+          ...(includeSession && sessionId ? { "Mcp-Session-Id": sessionId } : {}),
+        }),
       },
     });
     // Operator-supplied extras (OPENVIKING_EXTRA_HEADERS) merged with the
@@ -320,6 +339,15 @@ export function createOpenVikingMcpProxy({
           },
         );
       }
+      // Discovery clients need the protocol error (and supported versions)
+      // to retry or fall back, even when HTTP reports a bad request.
+      const rejection = err.messages.find((m) => m?.jsonrpc === "2.0" && m.error && (m.id === id || m.id === null));
+      if (requestVersion(message)) {
+        if (rejection) return { ...rejection, id };
+        if (message.method === "server/discover" && err.status === 404) {
+          return errorResponse(id, -32601, "Method not found");
+        }
+      }
       return errorResponse(
         id,
         -32002,
@@ -352,20 +380,21 @@ export function createOpenVikingMcpProxy({
   }
 
   async function postToMcp(message, { includeSession = true, timeoutMs = proxyConfig.timeoutMs } = {}) {
+    const version = requestVersion(message);
     const release = await acquire();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const res = await fetchImpl(proxyConfig.mcpUrl, {
         method: "POST",
-        headers: headersForRequest(includeSession),
+        headers: headersForRequest(includeSession, version ? routingHeaders(message, version) : null),
         body: JSON.stringify(message),
         signal: controller.signal,
       });
       const text = await res.text();
       const messages = parseHttpBody(res.headers.get("content-type"), text);
       const nextSessionId = res.headers.get("mcp-session-id");
-      if (nextSessionId) sessionId = nextSessionId;
+      if (!version && nextSessionId) sessionId = nextSessionId;
       if (message?.method === "initialize" && res.ok) {
         const negotiated = messages.find((m) => typeof m?.result?.protocolVersion === "string")?.result.protocolVersion;
         if (negotiated) protocolVersion = negotiated;
@@ -431,6 +460,7 @@ export function createOpenVikingMcpProxy({
     } catch (err) {
       if (err instanceof HttpStatusError && (err.status === 401 || err.status === 403)) {
         if (reloadIfCredentialFilesChanged("auth_failure")) {
+          if (requestVersion(message)) return await postToMcp(message);
           sessionId = "";
           if (message.method !== "initialize" && initializeRequest) {
             await reinitialize(failedSessionId);
@@ -442,6 +472,7 @@ export function createOpenVikingMcpProxy({
         err instanceof HttpStatusError
         && (err.status === 400 || err.status === 404)
         && message.method !== "initialize"
+        && !requestVersion(message)
         && initializeRequest
       ) {
         await reinitialize(failedSessionId);

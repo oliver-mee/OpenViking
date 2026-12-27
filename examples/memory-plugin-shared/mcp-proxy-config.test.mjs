@@ -404,12 +404,15 @@ test("OPENVIKING_EXTRA_HEADERS drops reserved names and warns rather than throwi
       Authorization: "Bearer sneaky",
       "content-type": "text/plain",
       "MCP-Protocol-Version": "0000-00-00",
+      "mcp-method": "tools/list",
+      "Mcp-Name": "write",
+      "X-OpenViking-Actor-Peer": "wrong",
       "X-Vault": "primary",
     }),
     { onWarn: (m) => warnings.push(m) },
   );
   assert.deepEqual(headers, { "X-Vault": "primary" });
-  assert.equal(warnings.length, 3);
+  assert.equal(warnings.length, 6);
   for (const w of warnings) assert.match(w, /reserved header/);
 });
 

@@ -38,4 +38,6 @@ The previous deploy tip was `3148abd9a885febf38761c86f097201ac93a0745` (base
 
 | 0.5.7+ome.5 | Local-only GitHub skill imports. Fetch selected package files or just their manifests. Record the installed commit and package tree in the source metadata. Skip unchanged source updates after successful indexing. Older records get a checkpoint on their next successful refresh. |
 
+| 0.5.7+ome.6 | Local-only client update. Register OpenCode over Streamable HTTP with the workspace peer. Bridge modern MCP discovery and skill reads in the shared stdio proxy while retaining legacy negotiation for Claude Code and Codex. |
+
 Release instructions are in [DEPLOYMENT.md](DEPLOYMENT.md).

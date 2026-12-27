@@ -137,16 +137,17 @@ function uniq(values) {
  *
  * The value is a JSON object; anything else is ignored with a stderr warning
  * rather than crashing the proxy — a bad env var must not take down the whole
- * memory tool surface. Reserved names (`Content-Type`, `Accept`,
- * `MCP-Protocol-Version`, `Mcp-Session-Id`, `Authorization`) are dropped: they
- * are set by the proxy itself and letting the env override them would break
- * session negotiation or expose the wrong credential.
+ * memory tool surface. Leave transport, authentication and actor headers
+ * to the client so a case variant cannot override them.
  */
 const RESERVED_HEADER_NAMES = new Set([
   "content-type",
   "accept",
   "mcp-protocol-version",
   "mcp-session-id",
+  "mcp-method",
+  "mcp-name",
+  "x-openviking-actor-peer",
   "authorization",
 ]);
 
@@ -160,8 +161,8 @@ export function parseExtraHeaders(raw, { onWarn = null } = {}) {
   let parsed;
   try {
     parsed = JSON.parse(source);
-  } catch (err) {
-    warn(`OPENVIKING_EXTRA_HEADERS is not valid JSON; ignoring (${err.message})`);
+  } catch {
+    warn("OPENVIKING_EXTRA_HEADERS is not valid JSON; ignoring");
     return {};
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {

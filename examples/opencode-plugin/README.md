@@ -19,7 +19,7 @@ compaction. Each option belongs under `plugin.opencode`.
 
 > **Working memory is now opt-in.** Update installed plugins separately from the OV server, then restart the host. Existing explicit settings still take precedence. See the [default-off upgrade guide](../../docs/en/guides/working-memory-default-off.md) for native history, re-enabling WM, and old-conversation handoffs.
 
-A unified OpenCode plugin for OpenViking repository retrieval and persistent context. It runs the same capture, recall and commit flow as the other OpenViking plugins, in-process through OpenCode's plugin hooks, and registers OpenViking's standard stdio MCP proxy for model tools. Agents do not need to run `ov` shell commands.
+A unified OpenCode plugin for OpenViking repository retrieval and persistent context. It runs the same capture, recall and commit flow as the other OpenViking plugins, in-process through OpenCode's plugin hooks, and connects directly to OpenViking over Streamable HTTP for MCP tools and skills. Agents do not need to run `ov` shell commands.
 
 User guide: [OpenCode](../../docs/en/agent-integrations/10-opencode.md). Shared behaviour (capture and commits, recall, session-start context, offline retries, subagents, compaction) and every setting: [capability reference](../../docs/en/agent-integrations/16-capability-reference.md) and [client configuration](../../docs/en/configuration/02-client.md).
 
@@ -191,7 +191,7 @@ This leaves repository context, automatic recall, message capture, and lifecycle
 
 ## MCP Tools
 
-OpenCode sees the OpenViking MCP server as `openviking`, so tool names are namespaced with `openviking_` (`openviking_search`, `openviking_read`, `openviking_grep`, `openviking_add_resource`, ...). The proxy forwards the server's real `tools/list` response; the plugin does not maintain a separate native tool list.
+OpenCode sees the OpenViking MCP server as `openviking`, so tool names are namespaced with `openviking_` (`openviking_search`, `openviking_read`, `openviking_grep`, `openviking_add_resource`, ...). OpenCode discovers tools and skills from the server. The plugin supplies credentials and the workspace peer at runtime. Restart OpenCode after changing credentials. An explicit `openviking` server or disabled entry takes precedence.
 
 `openviking_add_resource` accepts a remote `http(s)` URL, a local file path (uploaded through `/api/v1/resources/temp_upload`) or a `file://` URL. Relative paths are resolved against the current OpenCode project directory. Local directories are not uploaded; passing one returns an error.
 

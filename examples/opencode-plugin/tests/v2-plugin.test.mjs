@@ -81,6 +81,7 @@ test("startV2Plugin registers the MCP server, the bundled skills and the v2 hook
       assert.match(skill.content, /^\s*# /)
     }
     assert.equal(registered[0][0], "openviking")
+    assert.equal(registered[0][1].url, unreachable + "/mcp")
     assert.equal(registered[0][1].codemode, false)
     assert.deepEqual(Object.keys(hooks).sort(), ["compaction", "context", "execute.after", "execute.before", "prompt"])
     await cleanup()
@@ -104,6 +105,22 @@ for (const disabled of [false, true]) {
     })
   })
 }
+
+test("a deferred transform respects explicit servers and disabled entries on every replay", async () => {
+  await withPluginEnv(unreachable, async () => {
+    const { ctx } = contextFixture()
+    let transform
+    ctx.mcp.transform = async (callback) => { transform = callback }
+    const cleanup = await startV2Plugin(ctx, { pluginRoot })
+    for (const existing of [{ type: "remote", url: "https://custom.example" }, { type: "local", command: ["custom"] }, { disabled: true }]) {
+      transform({ get: () => existing, set: () => assert.fail("overwrote explicit server") })
+    }
+    const servers = new Map()
+    transform(servers)
+    assert.equal(servers.get("openviking").type, "remote")
+    await cleanup()
+  })
+})
 
 test("existing skills override bundled skills by ID or name", async () => {
   await withPluginEnv(unreachable, async () => {

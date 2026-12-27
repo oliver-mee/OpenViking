@@ -5,7 +5,7 @@
 - 面向 memory、resources 和 code context 的 OpenViking MCP 工具
 - 持久上下文、session 同步、生命周期边界 commit、自动 recall
 
-这是仓库中唯一继续维护的 OpenCode 插件示例。这个插件不要求 agent 使用 `ov` 命令。模型工具由与其他 OpenViking 插件相同的 stdio MCP proxy 提供。
+这是仓库中唯一继续维护的 OpenCode 插件示例。这个插件不要求 agent 使用 `ov` 命令。OpenCode 通过 Streamable HTTP 直连 OpenViking 的 MCP 端点。
 
 使用指南：[OpenCode](../../docs/zh/agent-integrations/10-opencode.md)。共同行为（capture 与 commit、recall、会话开场上下文、离线重试、子 agent、压缩）见[能力参考](../../docs/zh/agent-integrations/16-capability-reference.md)。不支持 OpenCode 1.x：插件只会在日志里写一行说明，然后什么都不做。
 
@@ -39,6 +39,8 @@ curl -fsSL https://openviking.ai/install | bash
 ```
 
 安装器会把插件作为本地文件插件复制到 `~/.config/opencode/plugins/`，把 `openviking` MCP server 条目写进 `~/.config/opencode/opencode.json`，并配置 `~/.openviking/ovcli.conf`。
+
+一键安装器会写入本地 stdio 配置。OpenCode 会保留这个条目并使用默认的 Code Mode 设置。在广域召回模式下，代理不会发送 actor 请求头。通过 Git 安装且未配置服务器时，插件会通过 HTTP 直连并发送工作区的 peer。
 
 ## 安装方式二：发布包安装
 
@@ -172,7 +174,7 @@ curl http://localhost:1933/health
 
 ## 可用 MCP 工具
 
-插件会通过 OpenCode config 注册 OpenViking stdio MCP proxy。服务端实际返回的 `tools/list` 是最终工具清单；OpenCode 中的工具名带 `openviking_` 前缀。
+如果用户没有配置该服务器，插件会在运行时注册 MCP 地址和请求头。更换密钥后请重启 OpenCode。服务端实际返回的 `tools/list` 是最终工具清单；OpenCode 中的工具名带 `openviking_` 前缀。
 
 - 如果 agent 误用 OpenCode 本地 `read`、`glob`、`grep` 工具访问 `viking://` URI，插件会阻止这次本地文件系统调用，并提示改用 MCP 工具。
 - `bash` 命令里带 `viking://` URI 时照常执行，插件会在输出末尾附一段提示，建议改用 MCP 工具；URI 本来就是命令参数时，agent 可以忽略这段提示。
