@@ -16,6 +16,7 @@ from typing import Any, Optional
 
 from openviking.server.dependencies import get_service
 from openviking.server.identity import RequestContext
+from openviking.server.skill_source_metadata import is_git_checkout
 from openviking.server.telemetry import run_operation
 from openviking.server.temp_upload_store import TempUploadStore
 from openviking.service.skill_sources import describe_skill_sources, resolve_skill_source
@@ -52,7 +53,7 @@ async def install_skills(
     ) as targets:
         if list_only:
             return await asyncio.to_thread(describe_skill_sources, targets)
-        if len(targets) > 1 and any((meta or {}).get("tree") for _, meta in targets):
+        if len(targets) > 1 and any(is_git_checkout(meta) for _, meta in targets):
             preview = await asyncio.to_thread(describe_skill_sources, targets)
             if any(item.get("invalid") for item in preview["skills"]):
                 raise InvalidArgumentError(

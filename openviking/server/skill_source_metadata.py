@@ -10,6 +10,13 @@ from openviking.server.identity import RequestContext
 SOURCE_METADATA_FILENAME = ".source.json"
 
 
+def is_git_checkout(source: Optional[Dict[str, Any]]) -> bool:
+    """Only Git resolver records carry a verified commit and package tree."""
+    return bool(
+        source and source.get("type") == "git" and source.get("commit") and source.get("tree")
+    )
+
+
 def skill_source_metadata_uri(root_uri: str) -> str:
     return f"{root_uri.rstrip('/')}/{SOURCE_METADATA_FILENAME}"
 

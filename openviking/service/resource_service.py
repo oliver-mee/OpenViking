@@ -63,6 +63,7 @@ from openviking.server.local_input_guard import (
     is_remote_resource_source,
     require_remote_resource_source,
 )
+from openviking.server.skill_source_metadata import is_git_checkout
 from openviking.server.user_config import (
     effective_resource_add_target,
     effective_skill_add_target,
@@ -2874,7 +2875,7 @@ class ResourceService:
                         locked=wait and owner_lease_ref is not None,
                     )
 
-                tracked = bool((source_metadata or {}).get("tree"))
+                tracked = is_git_checkout(source_metadata)
                 if telemetry_id or (tracked and not wait):
                     self._unregister_telemetry_after_task(
                         task.task_id,

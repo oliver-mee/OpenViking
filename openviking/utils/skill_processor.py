@@ -48,6 +48,7 @@ from openviking.privacy.skill_extractor import (
 from openviking.privacy.skill_placeholder import build_placeholder
 from openviking.server.identity import RequestContext
 from openviking.server.local_input_guard import deny_direct_local_skill_input
+from openviking.server.skill_source_metadata import is_git_checkout
 from openviking.server.user_config import ResolvedPrivacyConfig
 from openviking.service.task_tracker_concurrency import run_to_completion
 from openviking.storage.pathlock_transfer import PathLockGuard
@@ -312,7 +313,7 @@ class SkillProcessor:
             # Add overlays can retain files deleted upstream. Only a fresh package
             # or a replacement that cleared its old assets is an exact checkout.
             git_task = None
-            if (source_metadata or {}).get("tree") and (
+            if is_git_checkout(source_metadata) and (
                 not skill_exists or owner_lease_ref is not None
             ):
                 git_task = get_task_context()

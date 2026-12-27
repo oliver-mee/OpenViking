@@ -12,6 +12,7 @@ from urllib.parse import unquote, urlparse
 from openviking.core.skill_loader import SkillLoader
 from openviking.parse.accessors.git_accessor import GitAccessor
 from openviking.server.local_input_guard import deny_direct_local_skill_input
+from openviking.server.skill_source_metadata import is_git_checkout
 from openviking.utils.code_hosting_utils import is_github_url, parse_git_repo_url
 from openviking.utils.network_guard import ensure_public_remote_target
 from openviking.utils.skill_processor import SkillProcessor, validate_skill_name
@@ -107,7 +108,7 @@ async def resolve_skill_source(
     trees = {}
     # Callers can edit source coordinates or echo an old record with new
     # content. Only checkout results can certify a Git package revision.
-    if source_metadata:
+    if source_metadata and source_metadata.get("type") == "git":
         source_metadata = {
             key: value
             for key, value in source_metadata.items()
@@ -219,10 +220,10 @@ def describe_skill_sources(targets: list[tuple]) -> dict:
             raise InvalidArgumentError("Listing skills requires a directory or Git source")
         try:
             skill = SkillLoader.load(str(data / "SKILL.md" if data.is_dir() else data))
-            if (_metadata or {}).get("tree"):
+            if is_git_checkout(_metadata):
                 validate_skill_name(skill["name"])
         except (ValueError, InvalidArgumentError):
-            if len(targets) == 1 or not (_metadata or {}).get("tree"):
+            if len(targets) == 1 or not is_git_checkout(_metadata):
                 raise
             # One invalid manifest must not hide the rest of a GitHub collection.
             skills.append(
