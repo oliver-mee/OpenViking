@@ -686,6 +686,57 @@ async def test_github_skill_selection_and_source_refresh(client, monkeypatch, tm
     assert replacement.json()["result"]["action"] == "update"
     assert "data.bin" not in {item["name"] for item in (await detail())["files"]}
 
+    # Shared files and manifests can live outside the selected package.
+    (package / "SKILL.md").rename(remote / "manifest.md")
+    (package / "SKILL.md").symlink_to("../../manifest.md")
+    shared = remote / "shared.bin"
+    shared.write_bytes(b"one")
+    (package / "shared.bin").symlink_to("../../shared.bin")
+    (other / "SKILL.md").write_text(_skill_md("bad.name", "Invalid name"))
+    commit()
+    preview = await client.post(endpoint, json={**request, "skills": [], "list_only": True})
+    assert preview.json()["result"]["skills"][0]["invalid"] is True
+    assert preview.json()["result"]["skills"][1]["name"] == "sample"
+    before_mixed = await detail()
+    mixed = await client.post(endpoint, json={**request, "skills": ["sample", "other"]})
+    assert mixed.status_code == 400
+    assert (await detail())["history"] == before_mixed["history"]
+    assert (await client.put(endpoint + "/sample", json=update)).json()["result"][
+        "action"
+    ] == "update"
+    linked = await detail()
+    assert "shared.bin" in {item["name"] for item in linked["files"]}
+    shared.write_bytes(b"two")
+    commit()
+    assert (await client.put(endpoint + "/sample", json=update)).json()["result"][
+        "action"
+    ] == "update"
+    current = await detail()
+    assert current["source"]["tree"] == linked["source"]["tree"]
+    assert current["source"]["links"] != linked["source"]["links"]
+    assert (await client.put(endpoint + "/sample", json=update)).json()["result"][
+        "action"
+    ] == "unchanged"
+
+    # A metadata round trip does not make inline edits a verified checkout.
+    assert (await client.delete(endpoint + "/sample")).status_code == 200
+    for method, url in [(client.post, endpoint), (client.put, endpoint + "/sample")]:
+        edited = await method(
+            url,
+            json={
+                "data": _skill_md("sample", "Edited"),
+                "source_metadata": current["source"],
+                "wait": True,
+            },
+        )
+        assert edited.status_code == 200, edited.text
+        inline = await detail()
+        assert inline["source"]["subdir"] == "skills/sample"
+        assert "tree" not in inline["source"]
+        refresh = await client.put(endpoint + "/sample", json=update)
+        assert refresh.json()["result"]["action"] == "update"
+        assert "shared.bin" in {item["name"] for item in (await detail())["files"]}
+
     # Existing installations have only a URL, ref and folder, without a tree checkpoint.
     legacy = await client.post(
         endpoint,

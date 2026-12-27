@@ -144,6 +144,7 @@ class GitAccessor(DataAccessor):
         # Exact immutable revision fetched. Branch tracking resolves this from
         # the remote/local HEAD; commit-only imports use the supplied commit.
         resolved_sha: Optional[str] = None
+        link_targets = {}
 
         try:
             # Create local temp directory (non-blocking)
@@ -204,7 +205,7 @@ class GitAccessor(DataAccessor):
                     or repo_url.startswith("git@github.com:")
                 ):
                     repo_name = self._get_repo_name(repo_url)
-                    resolved_sha = await self._checkout_selected(
+                    resolved_sha, link_targets = await self._checkout_selected(
                         repo_url,
                         local_dir,
                         download_ref or "HEAD",
@@ -318,6 +319,8 @@ class GitAccessor(DataAccessor):
                 meta["repo_ref"] = branch
             if commit:
                 meta["repo_commit"] = commit
+            if link_targets:
+                meta["link_targets"] = link_targets
             if resolved_sha:
                 # Exact revision fetched; the watch layer persists this as its
                 # source checkpoint.
@@ -599,7 +602,7 @@ class GitAccessor(DataAccessor):
         github_token: Optional[str],
         env: Optional[dict[str, str]],
         request_validator: Optional[RequestValidator],
-    ) -> str:
+    ) -> tuple[str, dict[str, str]]:
         """Fetch tree objects first, then batch the selected blobs in one checkout."""
         network_env = overlay_parser_subprocess_env(
             ParserNetworkContext(ParserNetworkOperation.GIT_COMMAND, url),
@@ -649,8 +652,9 @@ class GitAccessor(DataAccessor):
 
             await git(*fetch, await asyncio.to_thread(expand_commit))
         commit = await git("rev-parse", "FETCH_HEAD^{commit}")
+        link_targets = {}
         if commit == previous_commit:
-            return commit
+            return commit, link_targets
         root = await git("rev-parse", "FETCH_HEAD^{tree}")
         listing = await git("ls-tree", "-rtz", "FETCH_HEAD", "--", subdir or ".")
 
@@ -694,8 +698,33 @@ class GitAccessor(DataAccessor):
                     "--stdin",
                     stdin="\n".join(blobs).encode(),
                 )
+            # A skill may link to a shared file outside its own tree. Resolve
+            # within the fetched revision, never against the host filesystem.
+            for item in index.split("\0"):
+                if not item.startswith("120000 "):
+                    continue
+                path = item.split("\t", 1)[1]
+                target = await git(
+                    "cat-file",
+                    "--batch-check=%(objectname) %(objecttype)",
+                    "--follow-symlinks",
+                    "-z",
+                    stdin=os.fsencode(f"FETCH_HEAD:{path}\0"),
+                )
+                if target.endswith(" blob") and "\n" not in target:
+                    oid = target.split()[0]
+                    await git("update-index", "--cacheinfo", f"100644,{oid},{path}")
+                    link_targets[path] = oid
+                elif target.endswith(" tree") or target.startswith("dangling "):
+                    # The skill processor ignores directory and broken links.
+                    await git("update-index", "--force-remove", "--", path)
+                    link_targets[path] = "ignored"
+                else:
+                    raise InvalidArgumentError(
+                        "Invalid skill link or target outside the repository"
+                    )
             await git("checkout-index", "--all")
-        return commit
+        return commit, link_targets
 
     async def _git_clone(
         self,

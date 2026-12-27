@@ -92,6 +92,7 @@ async def resolve_skill_source(
     list_only: bool = False,
     previous_commit: str | None = None,
     previous_tree: str | None = None,
+    previous_links: dict[str, str] | None = None,
 ):
     """Yield (skill data, source metadata) pairs; retain files until processing ends.
 
@@ -104,6 +105,14 @@ async def resolve_skill_source(
     cleanup_path = None
     names = names or []
     trees = {}
+    # Callers can edit source coordinates or echo an old record with new
+    # content. Only checkout results can certify a Git package revision.
+    if source_metadata:
+        source_metadata = {
+            key: value
+            for key, value in source_metadata.items()
+            if key not in ("tree", "commit", "links")
+        }
     try:
         if (
             isinstance(data, str)
@@ -134,7 +143,7 @@ async def resolve_skill_source(
                 packages = sorted(path for path in roots if roots.isdisjoint(path.parents))
                 for path in _select_paths(packages, names):
                     trees[path.as_posix()] = objects[path.as_posix()]
-                if previous_tree and trees.get(subdir) == previous_tree:
+                if previous_tree and not previous_links and trees.get(subdir) == previous_tree:
                     return []
                 if list_only:
                     return [(Path(path) / "SKILL.md").as_posix() for path in trees]
@@ -147,8 +156,9 @@ async def resolve_skill_source(
                 select_paths=select_paths,
                 previous_commit=previous_commit if previous_tree else None,
             )
+            links = resource.meta.get("link_targets", {})
             if previous_tree and (
-                trees.get(subdir) == previous_tree
+                (trees.get(subdir) == previous_tree and links == (previous_links or {}))
                 or (previous_commit and resource.meta.get("resolved_head_sha") == previous_commit)
             ):
                 yield [(None, git_source)]
@@ -185,6 +195,13 @@ async def resolve_skill_source(
                 if trees:
                     metadata["commit"] = resource.meta["resolved_head_sha"]
                     metadata["tree"] = trees[metadata["subdir"]]
+                    package_links = {
+                        key: oid
+                        for key, oid in links.items()
+                        if Path(key).is_relative_to(metadata["subdir"])
+                    }
+                    if package_links:
+                        metadata["links"] = package_links
             targets.append((path, metadata))
         yield targets
     finally:
@@ -202,7 +219,9 @@ def describe_skill_sources(targets: list[tuple]) -> dict:
             raise InvalidArgumentError("Listing skills requires a directory or Git source")
         try:
             skill = SkillLoader.load(str(data / "SKILL.md" if data.is_dir() else data))
-        except ValueError:
+            if (_metadata or {}).get("tree"):
+                validate_skill_name(skill["name"])
+        except (ValueError, InvalidArgumentError):
             if len(targets) == 1 or not (_metadata or {}).get("tree"):
                 raise
             # One invalid manifest must not hide the rest of a GitHub collection.
