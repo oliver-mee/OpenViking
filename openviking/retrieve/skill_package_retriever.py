@@ -86,7 +86,14 @@ class SkillPackageRetriever(HierarchicalRetriever):
             telemetry.count("vector.scored", len(page))
             telemetry.count("vector.scanned", len(page))
             keys = {pagination_key(item) for item in page}
-            if offset and keys and keys <= seen:
+            if offset and ctx.skill_discovery_roots is not None and keys & seen:
+                # Tied scores can reorder rows across offsets. Fetch the whole
+                # prefix so a short, overlapping page cannot hide a package.
+                page_size += offset
+                offset = 0
+                continue
+            # A retried prefix must cover the previous rows and add new ones.
+            if (offset and keys and keys <= seen) or (not offset and seen and not seen < keys):
                 raise RuntimeError(
                     "Skill search pagination did not advance; results are incomplete"
                 )

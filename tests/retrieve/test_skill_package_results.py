@@ -103,6 +103,29 @@ def query(target=SKILLS):
 
 
 @pytest.mark.asyncio
+async def test_selected_skills_require_progress_after_tied_page_overlap():
+    class TiedStore(PagedStore):
+        def _page(self, records, kwargs):
+            return super()._page(records, {**kwargs, "offset": 0})
+
+    request = ctx()
+    request.skill_discovery_roots = (f"{SKILLS}/a", f"{SKILLS}/b")
+    records = [row(f"{SKILLS}/a/ref/{i}.md", 0.9) for i in range(10)]
+
+    async def retrieve(rows):
+        return await SkillPackageRetriever(TiedStore(rows), None).retrieve_skills(
+            query(), request, limit=2, skill_resolver=SkillResultResolver(Files(), request)
+        )
+
+    result = await retrieve([*records, row(f"{SKILLS}/b/SKILL.md", 0.9)])
+    assert [skill_root_uri(item.uri) for item in result.matched_contexts] == list(
+        request.skill_discovery_roots
+    )
+    with pytest.raises(RuntimeError, match="pagination did not advance"):
+        await retrieve(records)
+
+
+@pytest.mark.asyncio
 async def test_quick_fills_distinct_skills_beyond_fixed_overfetch():
     records = [row(SKILLS, 1, 0), row(f"{SKILLS}/.a.update-backup-123/SKILL.md", 1)]
     records.extend(row(f"{SKILLS}/a/ref/{i}.md", 0.99 - i / 1000) for i in range(120))
